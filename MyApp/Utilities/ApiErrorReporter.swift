@@ -52,6 +52,7 @@ actor ApiErrorReporter {
             "asserted": .bool(failure.asserted),
         ]
         if let urlError = failure.urlError { props["urlError"] = .number(Double(urlError)) }
+        if let commit = BuildInfo.gitCommit { props["gitCommit"] = .string(commit) }
         await EventQueue.shared.enqueue(AppEvent(name: "api_error", props: props))
     }
 

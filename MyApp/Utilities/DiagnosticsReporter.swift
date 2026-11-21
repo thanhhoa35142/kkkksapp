@@ -100,7 +100,11 @@ final class DiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
     // MARK: - Helpers
 
     private static func base(_ meta: MXMetaData) -> [String: JSONValue] {
-        ["appVersion": .string(meta.applicationBuildVersion)]
+        var props: [String: JSONValue] = ["appVersion": .string(meta.applicationBuildVersion)]
+        if let commit = BuildInfo.gitCommit(forBuild: meta.applicationBuildVersion) {
+            props["gitCommit"] = .string(commit)
+        }
+        return props
     }
 
     private static func enqueue(_ name: String, _ props: [String: JSONValue]) {

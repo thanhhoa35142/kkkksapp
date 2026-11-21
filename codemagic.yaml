@@ -74,6 +74,7 @@ workflows:
             -destination "id=$DUO_UDID" -configuration Debug \
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            PH_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
             build-for-testing
 
       # The App Store set only (6 tests, not the whole phone suite), once per

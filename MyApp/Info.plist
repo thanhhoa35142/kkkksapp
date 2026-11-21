@@ -33,6 +33,10 @@
          the applinks: domain in the entitlements. Empty = share Apple Maps links. -->
     <key>ShareBaseURL</key>
     <string>https://pickhour.app</string>
+    <!-- Source commit of this build for the backend error monitor. The build
+         setting is empty unless passed: xcodebuild … PH_GIT_COMMIT=$(git rev-parse --short=12 HEAD) -->
+    <key>PHGitCommit</key>
+    <string>$(PH_GIT_COMMIT)</string>
     <key>APIBaseURL</key>
     <string>http://localhost:8080</string>
 </dict>
