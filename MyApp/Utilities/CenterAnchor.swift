@@ -40,7 +40,10 @@ enum CenterAnchor {
         guard let center = pack.coordinate else { return nil }
         let distance = Format.distance(meters: spot.distanceMeters(to: center))
         if let label = label(for: pack, languageCode: languageCode) {
-            return String(localized: "\(distance) from \(label)")
+            // Labels carry their article for the language ("de Dam",
+            // "el Loop"); Spanish contracts "de el" to "del".
+            let text = String(localized: "\(distance) from \(label)")
+            return text.replacingOccurrences(of: " de el ", with: " del ")
         }
         return String(localized: "\(distance) from the city center")
     }
