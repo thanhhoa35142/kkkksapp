@@ -74,14 +74,13 @@ final class DiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
                 if let reason = crash.terminationReason {
                     props["terminationReason"] = .string(Self.truncate(reason, 200))
                 }
-                if let frames = Self.topFrames(crash.callStackTree.jsonRepresentation(), limit: 8), !frames.isEmpty {
-                    props["frames"] = .string(Self.truncate(frames, 800))
-                }
+                Self.addFrames(to: &props, tree: crash.callStackTree)
                 Self.enqueue("diag_crash", props)
             }
             for hang in payload.hangDiagnostics ?? [] {
                 var props = Self.base(hang.metaData)
                 props["hangDuration"] = .number(hang.hangDuration.converted(to: .seconds).value)
+                Self.addFrames(to: &props, tree: hang.callStackTree)
                 Self.enqueue("diag_hang", props)
             }
             for cpu in payload.cpuExceptionDiagnostics ?? [] {
@@ -121,28 +120,72 @@ final class DiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
         return formatter.string(from: date)
     }
 
-    /// `binary+offset` for the top `limit` frames of the thread that crashed
-    /// (`threadAttributed`), crashing frame first, e.g.
-    /// `libswiftCore+98 < Pickhour+123456`.
-    /// Parsed defensively: any shape surprise returns nil and the event goes
-    /// out without frames.
-    static func topFrames(_ json: Data, limit: Int) -> String? {
+    /// Adds the stack of the thread that crashed (or hung) to `props`:
+    /// - `frames`: `binary+offset` for the top 8 frames, any binary.
+    /// - `appBinary`, `appUUID`, `appFrames`: the frames inside our own
+    ///   executable (up to 16, even below the top 8), as `offset:address`
+    ///   pairs, plus the Mach-O UUID of that build. The backend matches the
+    ///   UUID to a dSYM to turn them into function names. Both numbers are
+    ///   sent because the exact meaning of the offset is not documented well
+    ///   enough to pick one blindly.
+    /// The payload stays far below the 4096-byte event limit.
+    private static func addFrames(to props: inout [String: JSONValue], tree: MXCallStackTree) {
+        let json = tree.jsonRepresentation()
+        if let frames = topFrames(json, limit: 8), !frames.isEmpty {
+            props["frames"] = .string(truncate(frames, 800))
+        }
+        if let app = appFrames(json, limit: 16) {
+            props["appBinary"] = .string(app.binary)
+            props["appUUID"] = .string(app.uuid)
+            props["appFrames"] = .string(truncate(app.frames, 800))
+        }
+    }
+
+    /// The frames of the thread that crashed (`threadAttributed`), crashing
+    /// frame first, at most `limit`. MetricKit's root frame is the top of the
+    /// stack (where it crashed); `subFrames` are its callers. A crashed thread
+    /// is a single chain, so the first child is followed. Parsed defensively:
+    /// any shape surprise yields an empty list.
+    private static func crashedChain(_ json: Data, limit: Int) -> [[String: Any]] {
         guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let stacks = root["callStacks"] as? [[String: Any]], !stacks.isEmpty else { return nil }
+              let stacks = root["callStacks"] as? [[String: Any]], !stacks.isEmpty else { return [] }
         let stack = stacks.first { ($0["threadAttributed"] as? Bool) == true } ?? stacks[0]
-        guard var frame = (stack["callStackRootFrames"] as? [[String: Any]])?.first else { return nil }
-        var chain: [String] = []
-        // MetricKit's root frame is the top of the stack (where it crashed);
-        // `subFrames` are its callers. A crashed thread is a single chain, so
-        // follow the first child; only the top frames are needed.
-        for _ in 0..<limit {
-            let name = (frame["binaryName"] as? String) ?? "?"
-            let offset = (frame["offsetIntoBinaryTextSegment"] as? NSNumber)?.intValue ?? 0
-            chain.append("\(name)+\(offset)")
-            guard let next = (frame["subFrames"] as? [[String: Any]])?.first else { break }
+        guard var frame = (stack["callStackRootFrames"] as? [[String: Any]])?.first else { return [] }
+        var chain = [frame]
+        while chain.count < limit, let next = (frame["subFrames"] as? [[String: Any]])?.first {
+            chain.append(next)
             frame = next
         }
-        return chain.joined(separator: " < ")
+        return chain
+    }
+
+    /// `binary+offset` for the top `limit` frames of the crashed thread,
+    /// crashing frame first, e.g. `libswiftCore+98 < Pickhour+123456`.
+    /// Returns nil when the tree has no usable stack.
+    static func topFrames(_ json: Data, limit: Int) -> String? {
+        let chain = crashedChain(json, limit: limit)
+        guard !chain.isEmpty else { return nil }
+        return chain.map { frame in
+            let name = (frame["binaryName"] as? String) ?? "?"
+            let offset = (frame["offsetIntoBinaryTextSegment"] as? NSNumber)?.intValue ?? 0
+            return "\(name)+\(offset)"
+        }.joined(separator: " < ")
+    }
+
+    /// Frames of the crashed thread that belong to the main executable, as
+    /// `offset:address` separated by commas, with the executable name and its
+    /// Mach-O UUID. Nil when none of the frames is ours.
+    static func appFrames(_ json: Data, limit: Int) -> (binary: String, uuid: String, frames: String)? {
+        guard let binary = Bundle.main.executableURL?.lastPathComponent else { return nil }
+        // Walk deep: our code can sit well below the top 8 frames.
+        let mine = crashedChain(json, limit: 256).filter { ($0["binaryName"] as? String) == binary }
+        guard let uuid = mine.first?["binaryUUID"] as? String else { return nil }
+        let frames = mine.prefix(limit).map { frame -> String in
+            let offset = (frame["offsetIntoBinaryTextSegment"] as? NSNumber)?.int64Value ?? 0
+            let address = (frame["address"] as? NSNumber)?.uint64Value ?? 0
+            return "\(offset):\(address)"
+        }
+        return (binary, uuid, frames.joined(separator: ","))
     }
 }
 #endif
