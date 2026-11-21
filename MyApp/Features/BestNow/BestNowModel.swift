@@ -105,6 +105,8 @@ final class BestNowModel {
         }
         if items.isEmpty { phase = .loading } else { isRefreshing = true }
         defer { if gen == generation { isRefreshing = false } }
+        // A chosen city starts from the pack's real centre; the packs also name it.
+        if case .city = app.place { await app.loadPacksIfNeeded() }
         guard let coordinate = await app.placeCoordinate() else {
             if isCurrent(gen) { phase = .needsPlace }
             return

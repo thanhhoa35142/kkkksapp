@@ -175,7 +175,8 @@ struct BestNowRows: View {
             timeLine: model.outlookText(for: spot),
             timeLineIsPositive: model.outlooks[spot.id]?.isPositive ?? true,
             badgeDiameter: isTop ? 56 : 44,
-            identifier: isTop ? "spotRow.top" : "spotRow")
+            identifier: isTop ? "spotRow.top" : "spotRow",
+            anchor: app.centerAnchor(for: spot.coordinate))
             // One motion when "When" changes: rows dim while loading and come
             // back with their new content, instead of every ring rolling while
             // rows jump. Opacity only, so it is Reduce Motion safe.

@@ -28,9 +28,15 @@ struct SpotSummary: Identifiable {
     }
 
     /// "Park · 1.2 km" (distance only when known).
-    var subtitle: String {
+    var subtitle: String { subtitle(anchor: nil) }
+
+    /// With an `anchor` pack: "Park · 1.8 km from Dam Square" — the distance to
+    /// that pack's centre, named, instead of the bare distance.
+    func subtitle(anchor: CityPack?) -> String {
         var parts = [KindStyle.label(kind)]
-        if let distanceM { parts.append(Format.distance(meters: distanceM)) }
+        if let anchor, let coordinate, let text = CenterAnchor.text(for: coordinate, pack: anchor) {
+            parts.append(text)
+        } else if let distanceM { parts.append(Format.distance(meters: distanceM)) }
         else if let city, name != nil { parts.append(city) }
         return parts.joined(separator: " · ")
     }

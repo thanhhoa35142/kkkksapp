@@ -11,6 +11,9 @@ struct SpotRow: View {
     var badgeDiameter: CGFloat = 44
     /// Best Now's first result uses its own id so layout tests can tell it apart.
     var identifier = "spotRow"
+    /// When set, the subtitle names the distance to this pack's centre
+    /// ("1.8 km from Dam Square"). See `CenterAnchor`.
+    var anchor: CityPack? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -43,7 +46,7 @@ struct SpotRow: View {
             Text(spot.displayName)
                 .font(.headline)
                 .lineLimit(2)
-            Text(spot.subtitle)
+            Text(spot.subtitle(anchor: anchor))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if let line = spot.reasonLine {

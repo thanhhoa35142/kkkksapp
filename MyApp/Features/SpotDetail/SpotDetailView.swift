@@ -435,7 +435,10 @@ struct SpotDetailView: View {
     private var headerSubtitle: String {
         let kind = model.detail?.kind ?? summary?.kind ?? ""
         var parts = [KindStyle.label(kind)]
-        if let distance = summary?.distanceM { parts.append(Format.distance(meters: distance)) }
+        if let coordinate, let pack = app.centerAnchor(for: coordinate),
+           let text = CenterAnchor.text(for: coordinate, pack: pack) {
+            parts.append(text)
+        } else if let distance = summary?.distanceM { parts.append(Format.distance(meters: distance)) }
         if let city = model.detail?.city ?? summary?.city { parts.append(city) }
         return parts.joined(separator: " · ")
     }

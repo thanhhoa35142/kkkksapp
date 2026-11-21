@@ -440,9 +440,36 @@ final class AppState {
         do {
             packs = try await api.packs()
             packsError = nil
+            movePlaceToCityCenter()
         } catch {
             packsError = error.localizedDescription
         }
+    }
+
+    /// A city chosen before the backend knew the real centre is stored with the
+    /// old point; once the packs name a centre, the place follows it (map
+    /// camera, Best Now origin, widget and push home).
+    private func movePlaceToCityCenter() {
+        guard case .city(let slug, let name, let lat, let lon)? = place,
+              let pack = packs.first(where: { $0.slug == slug }),
+              pack.cityCenter != nil, let center = pack.coordinate,
+              abs(center.latitude - lat) > 0.0002 || abs(center.longitude - lon) > 0.0002 else { return }
+        setPlace(.city(slug: slug, name: name, latitude: center.latitude, longitude: center.longitude))
+    }
+
+    /// The pack whose centre names the distance of a spot ("1.8 km from Dam
+    /// Square"), or nil when the plain distance is better: not browsing a city,
+    /// the spot is in no pack, or `CenterAnchor` says the label does not help.
+    func centerAnchor(for spot: CLLocationCoordinate2D?) -> CityPack? {
+        guard case .city? = place, let spot else { return nil }
+        let pack = packs
+            .filter { $0.contains(spot) && $0.coordinate != nil }
+            .min { lhs, rhs in
+                guard let l = lhs.coordinate, let r = rhs.coordinate else { return false }
+                return l.distanceMeters(to: spot) < r.distanceMeters(to: spot)
+            }
+        guard let pack, CenterAnchor.applies(to: pack, userLocation: location.coordinate) else { return nil }
+        return pack
     }
 
     // MARK: - Paywall
