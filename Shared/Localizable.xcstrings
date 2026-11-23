@@ -1487,6 +1487,28 @@
         }
       }
     },
+    "Check back soon." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schau bald wieder vorbei."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a consultarlo pronto."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kijk straks nog eens."
+          }
+        }
+      }
+    },
     "Choose a City" : {
       "localizations" : {
         "de" : {
@@ -2783,6 +2805,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dit duurt te lang. Probeer het zo opnieuw."
+          }
+        }
+      }
+    },
+    "Updated %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiert %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizado %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bijgewerkt %@"
           }
         }
       }

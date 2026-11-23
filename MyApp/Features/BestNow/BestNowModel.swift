@@ -14,12 +14,16 @@ final class BestNowModel {
         case empty            // no spots in range (outside covered cities)
         case filteredOut      // spots exist but none match the filters
         case dark             // every result is capped "dark" (after sunset)
+        case noScores         // scores too old to show (server freshness "expired")
         case failed(String)
     }
 
     private(set) var items: [SpotSummary] = []
     private(set) var phase: Phase = .idle
     private(set) var updatedAt: Date?
+    /// When the scores were last refreshed, set only while the server calls
+    /// them stale: the list shows one "Updated … ago" footer line.
+    private(set) var staleSince: Date?
     /// "Better at 4 PM · 88" per spot — from real hourly scores, loaded after
     /// the rows so they render first. Missing = no line.
     private(set) var outlooks: [UUID: HourOutlook] = [:]
@@ -136,8 +140,16 @@ final class BestNowModel {
             app.remember(items)
             mayHaveMore = !app.isPlus && items.count >= Self.freeLimit
             updatedAt = .now
+            let freshness = list.freshness
+            staleSince = freshness?.isStale == true ? freshness?.asOfDate : nil
             if items.isEmpty {
                 phase = app.filters.isActive ? .filteredOut : .empty
+            } else if freshness?.isExpired == true {
+                // Too old to act on: no rings, no time lines, no decision.
+                // (All-nil scores alone are not this: an hour past the scored
+                // horizon has none either, and keeps its plain rows.)
+                phase = .noScores
+                return
             } else if items.allSatisfy({ $0.score?.capReason == "dark" }) {
                 phase = .dark
             } else {
@@ -153,7 +165,11 @@ final class BestNowModel {
         } catch {
             guard isCurrent(gen) else { return }
             // Keep stale rows visible when we have them (offline state).
-            phase = items.isEmpty ? .failed(LoadErrorMessage.text(for: error)) : .loaded
+            if items.isEmpty {
+                phase = .failed(LoadErrorMessage.text(for: error))
+            } else if phase != .noScores {
+                phase = .loaded
+            }
             Log.api.error("recommendations failed: \(ErrorSummary.describe(error), privacy: .public)")
         }
     }

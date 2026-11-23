@@ -165,6 +165,11 @@ struct BestNowProvider: TimelineProvider {
                 return [BestNowEntry(date: now, placeName: snapshot.placeName, hour: now, isNextMorning: false,
                                      state: .empty, usesMetric: snapshot.usesMetric, plan: plan)]
             }
+            // Same as the app: no rings from scores too old to act on.
+            if result.scoresUnavailable {
+                return [BestNowEntry(date: now, placeName: snapshot.placeName, hour: now, isNextMorning: false,
+                                     state: .failed, usesMetric: snapshot.usesMetric, plan: plan)]
+            }
             let calendar = Calendar.current
             let thisHour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
             let hours = HourWindow.hours(from: thisHour, isPlus: isPlus, maxHours: 24, now: now, calendar: calendar)
@@ -318,7 +323,15 @@ enum WidgetAPI {
                 return [kindLabel, city].compactMap { $0 }.joined(separator: " · ")
             }
         }
+        /// Only the status is read; missing or unknown = fresh.
+        struct Freshness: Decodable { let status: String? }
         let items: [Item]
+        var freshness: Freshness? = nil
+
+        /// Scores too old to show (server "expired"), or none for this hour.
+        var scoresUnavailable: Bool {
+            freshness?.status == "expired" || (!items.isEmpty && items.allSatisfy { $0.score == nil })
+        }
     }
 
     private struct Envelope: Decodable { let data: Response }

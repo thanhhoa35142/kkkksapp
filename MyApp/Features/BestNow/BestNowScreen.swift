@@ -121,7 +121,7 @@ struct BestNowRows: View {
             // After sunset: no "It's dark out" dead end when a later window
             // exists — the card says when to go.
             loadedSections
-        case .empty, .filteredOut, .dark, .failed:
+        case .empty, .filteredOut, .dark, .failed, .noScores:
             if rowStyle == .select {
                 Section {
                     BestNowUnavailable(model: model, showCityPicker: $showCityPicker, inline: true)
@@ -164,6 +164,13 @@ struct BestNowRows: View {
                 }
             } header: {
                 Text("More nearby")
+            }
+        }
+        // Stale scores: one quiet line at the end, nothing per row.
+        if let since = model.staleSince {
+            Section {
+            } footer: {
+                Text("Updated \(since, format: .relative(presentation: .named))")
             }
         }
     }
@@ -451,6 +458,9 @@ struct BestNowUnavailable: View {
                     action: "Show Morning")
         case .failed(let message):
             Content(title: "Can't load spots", symbol: "wifi.slash", message: message, action: "Try Again")
+        case .noScores:
+            Content(title: "Scores unavailable", symbol: "clock.badge.exclamationmark",
+                    message: String(localized: "Check back soon."), action: "Try Again")
         default:
             nil
         }
@@ -485,7 +495,7 @@ struct BestNowUnavailable: View {
         case .empty: showCityPicker = true
         case .filteredOut: app.setFilters(SpotFilters())
         case .dark: app.select(when: BestNowModel.nextMorning())
-        case .failed: Task { await model.load(app: app) }
+        case .failed, .noScores: Task { await model.load(app: app) }
         default: break
         }
     }
