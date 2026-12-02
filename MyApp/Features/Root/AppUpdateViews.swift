@@ -13,9 +13,14 @@ struct UpdateRequiredView: View {
             Text("This version of Pickhour is no longer supported. Update to the latest version to keep finding the best hours for a picnic.")
         } actions: {
             if let storeURL {
-                Button("Update") { openURL(storeURL) }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                Button {
+                    openURL(storeURL)
+                } label: {
+                    Text("Update")
+                        .foregroundStyle(Color.onBrand)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             }
         }
     }

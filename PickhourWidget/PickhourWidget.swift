@@ -13,12 +13,13 @@ import WidgetKit
 struct PickhourWidgetBundle: WidgetBundle {
     var body: some Widget {
         BestNowWidget()
+        WeekendWidget()
     }
 }
 
 struct BestNowWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetBridge.bestNowKind, provider: BestNowProvider()) { entry in
+        AppIntentConfiguration(kind: WidgetBridge.bestNowKind, intent: BestNowWidgetIntent.self, provider: BestNowProvider()) { entry in
             BestNowWidgetView(entry: entry)
                 .containerBackground(.background, for: .widget)
         }
@@ -42,7 +43,15 @@ struct WidgetSpot: Identifiable, Equatable {
     let id: UUID
     let name: String
     let score: Int?
-    let distanceM: Double
+    let distanceM: Double?
+}
+
+/// One upcoming hour for a pinned spot (shown in Medium when pinning a single spot).
+struct WidgetHourSlot: Equatable {
+    let spotID: UUID
+    let timeZone: TimeZone
+    let hour: Date
+    let score: Int
 }
 
 /// A spot and a time window (decision or plan), in the spot's zone.
@@ -80,6 +89,7 @@ struct BestNowEntry: TimelineEntry {
         case spots([WidgetSpot])
         case noPlace       // app never chose a place
         case empty         // no spots around the place
+        case plusRequired  // custom pinned place/city on Free
         case failed
     }
 
@@ -97,6 +107,8 @@ struct BestNowEntry: TimelineEntry {
     /// One short reason for the decision (parameter-free codes only).
     var reason: String? = nil
     var plan: WidgetPlan? = nil
+    /// Upcoming hourly scores for a single pinned spot (Medium view).
+    var upcomingHours: [WidgetHourSlot] = []
 
     static let placeholder = BestNowEntry(
         date: .now, placeName: "Amsterdam", hour: .now, isNextMorning: false,
@@ -108,7 +120,10 @@ struct BestNowEntry: TimelineEntry {
         usesMetric: true)
 }
 
-struct BestNowProvider: TimelineProvider {
+struct BestNowProvider: AppIntentTimelineProvider {
+    typealias Entry = BestNowEntry
+    typealias Intent = BestNowWidgetIntent
+
     /// Hourly entries per timeline; the timeline is fetched again after
     /// `refreshHours` (≈ 12 reloads a day instead of 24).
     static let entryHours = 6
@@ -116,32 +131,27 @@ struct BestNowProvider: TimelineProvider {
 
     func placeholder(in context: Context) -> BestNowEntry { .placeholder }
 
-    func getSnapshot(in context: Context, completion: @escaping (BestNowEntry) -> Void) {
-        if context.isPreview {
-            completion(.placeholder)
-            return
-        }
-        Task { completion(await load().first ?? .placeholder) }
+    func snapshot(for configuration: BestNowWidgetIntent, in context: Context) async -> BestNowEntry {
+        if context.isPreview { return .placeholder }
+        return await load(configuration: configuration).first ?? .placeholder
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<BestNowEntry>) -> Void) {
-        Task {
-            let now = Date.now
-            let entries = await load(now: now)
-            let calendar = Calendar.current
-            let thisHour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
-            let refresh: Date
-            if entries.first?.state == .failed {
-                // Retry sooner after a failure.
-                refresh = now.addingTimeInterval(15 * 60)
-            } else if entries.count > 1 {
-                refresh = thisHour.addingTimeInterval(TimeInterval(Self.refreshHours) * 3600 + 5 * 60)
-            } else {
-                // No hourly data: one entry, refreshed just after the next hour.
-                refresh = thisHour.addingTimeInterval(3600 + 5 * 60)
-            }
-            completion(Timeline(entries: entries, policy: .after(refresh)))
+    func timeline(for configuration: BestNowWidgetIntent, in context: Context) async -> Timeline<BestNowEntry> {
+        let now = Date.now
+        let entries = await load(configuration: configuration, now: now)
+        let calendar = Calendar.current
+        let thisHour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        let refresh: Date
+        if entries.first?.state == .failed {
+            // Retry sooner after a failure.
+            refresh = now.addingTimeInterval(15 * 60)
+        } else if entries.count > 1 {
+            refresh = thisHour.addingTimeInterval(TimeInterval(Self.refreshHours) * 3600 + 5 * 60)
+        } else {
+            // No hourly data: one entry, refreshed just after the next hour.
+            refresh = thisHour.addingTimeInterval(3600 + 5 * 60)
         }
+        return Timeline(entries: entries, policy: .after(refresh))
     }
 
     /// WidgetKit kills an extension that runs too long, and `load` makes up to
@@ -150,15 +160,92 @@ struct BestNowProvider: TimelineProvider {
     /// widget still shows the single-entry view from the recommendations.
     private static let hoursFetchDeadline: TimeInterval = 8
 
-    private func load(now: Date = .now) async -> [BestNowEntry] {
+    private func load(configuration: BestNowWidgetIntent, now: Date = .now) async -> [BestNowEntry] {
         let started = Date()
         guard let snapshot = WidgetBridge.load() else {
             return [BestNowEntry(date: now, placeName: "", hour: now, isNextMorning: false,
                                  state: .noPlace, usesMetric: true)]
         }
         let isPlus = snapshot.isPlus ?? false
-        let plan = await Self.planInfo(WidgetBridge.loadPlans().first { $0.end > now },
-                                       snapshot: snapshot, now: now, isPlus: isPlus)
+        let selection = configuration.place?.selection ?? .current
+
+        switch selection {
+        case .spot(let spotID):
+            let label = configuration.place?.title ?? String(localized: "Saved spot")
+            guard isPlus else {
+                return [BestNowEntry(date: now, placeName: label, hour: now, isNextMorning: false,
+                                     state: .plusRequired, usesMetric: snapshot.usesMetric)]
+            }
+            return await loadPinnedSpot(spotID: spotID, fallbackName: label, snapshot: snapshot, now: now)
+
+        case .city(let slug):
+            let label = configuration.place?.title ?? snapshot.placeName
+            guard isPlus else {
+                return [BestNowEntry(date: now, placeName: label, hour: now, isNextMorning: false,
+                                     state: .plusRequired, usesMetric: snapshot.usesMetric)]
+            }
+            if let city = WidgetBridge.loadCities().first(where: { $0.slug == slug }) {
+                let citySnapshot = WidgetBridge.Snapshot(
+                    latitude: city.latitude, longitude: city.longitude, placeName: city.name,
+                    apiBaseURL: snapshot.apiBaseURL, usesMetric: snapshot.usesMetric, isPlus: true)
+                return await loadArea(snapshot: citySnapshot, includePlan: false, started: started, now: now)
+            }
+            return await loadArea(snapshot: snapshot, includePlan: false, started: started, now: now)
+
+        case .current:
+            return await loadArea(snapshot: snapshot, includePlan: true, started: started, now: now)
+        }
+    }
+
+    private func loadPinnedSpot(spotID: UUID, fallbackName: String,
+                                snapshot: WidgetBridge.Snapshot, now: Date) async -> [BestNowEntry] {
+        let saved = WidgetBridge.loadFavorites().first { $0.id == spotID }
+        let spotName = saved?.name ?? fallbackName
+        let timeZone = saved?.timeZone ?? .current
+        let headerName = saved?.city ?? spotName
+        let calendar = Calendar.current
+        let thisHour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+
+        do {
+            let series = try await WidgetAPI.hours(snapshot, ids: [spotID], from: thisHour, hours: 24)
+            guard let spotHours = series[spotID], !spotHours.isEmpty else {
+                return [BestNowEntry(date: now, placeName: headerName, hour: now, isNextMorning: false,
+                                     state: .empty, usesMetric: snapshot.usesMetric)]
+            }
+            let sorted = spotHours.sorted { $0.tsHour < $1.tsHour }
+            let candidate = DecisionCandidate(spotID: spotID, spotName: spotName, timeZone: timeZone, hours: sorted)
+            var entries: [BestNowEntry] = []
+            for index in 0..<Self.entryHours {
+                let hour = thisHour.addingTimeInterval(TimeInterval(index) * 3600)
+                let date = index == 0 ? now : hour
+                let score = sorted.first { abs($0.tsHour.timeIntervalSince(hour)) < 60 }?.score
+                let decision = DecisionPlanner.decide([candidate], from: hour)
+                let nextSlots = sorted
+                    .filter { $0.tsHour > hour && $0.capReason != "dark" }
+                    .prefix(2)
+                    .map { WidgetHourSlot(spotID: spotID, timeZone: timeZone, hour: $0.tsHour, score: $0.score) }
+                entries.append(BestNowEntry(
+                    date: date, placeName: headerName, hour: hour, isNextMorning: false,
+                    state: .spots([WidgetSpot(id: spotID, name: spotName, score: score, distanceM: nil)]),
+                    usesMetric: snapshot.usesMetric,
+                    decision: decision.map { WidgetWindow($0.window) },
+                    decisionStartsNow: decision?.startsAtSelectedHour ?? false,
+                    upcomingHours: Array(nextSlots)))
+            }
+            return entries
+        } catch {
+            return [BestNowEntry(date: now, placeName: headerName, hour: now, isNextMorning: false,
+                                 state: .failed, usesMetric: snapshot.usesMetric)]
+        }
+    }
+
+    private func loadArea(snapshot: WidgetBridge.Snapshot, includePlan: Bool,
+                          started: Date, now: Date) async -> [BestNowEntry] {
+        let isPlus = snapshot.isPlus ?? false
+        let plan: WidgetPlan? = includePlan
+            ? await Self.planInfo(WidgetBridge.loadPlans().first { $0.end > now },
+                                  snapshot: snapshot, now: now, isPlus: isPlus)
+            : nil
         do {
             let result = try await WidgetAPI.recommendations(snapshot, when: nil)
             guard !result.items.isEmpty else {
@@ -260,8 +347,6 @@ struct BestNowProvider: TimelineProvider {
     static func planInfo(_ plan: PlanSnapshot?, snapshot: WidgetBridge.Snapshot, now: Date,
                          isPlus: Bool) async -> WidgetPlan? {
         guard let plan else { return nil }
-        let window = WidgetWindow(spotID: plan.spotID, name: plan.spotName, timeZone: plan.timeZone,
-                                  start: plan.start, end: plan.end, score: plan.scoreAtSave)
         let calendar = Calendar.current
         let nowHour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
         let from = max(plan.start, nowHour)
@@ -272,11 +357,16 @@ struct BestNowProvider: TimelineProvider {
         // last sync) is only the fallback when the fetch fails or is empty:
         // a stale "good" is worse than a small disagreement with the app.
         var status: PlanStatus?
+        var liveScore: Int?
         if count >= 1,
            let series = try? await WidgetAPI.hours(snapshot, ids: [plan.spotID], from: from, hours: count),
            let hours = series[plan.spotID], !hours.isEmpty {
             status = PlanStatus.classify(hours: hours, start: from, end: plan.end, scoreAtSave: plan.scoreAtSave)
+            liveScore = PlanStatus.meanScore(hours: hours, start: from, end: plan.end)
         }
+        let window = WidgetWindow(spotID: plan.spotID, name: plan.spotName, timeZone: plan.timeZone,
+                                  start: plan.start, end: plan.end,
+                                  score: liveScore ?? plan.serverScore ?? plan.scoreAtSave)
         return WidgetPlan(window: window, status: status ?? plan.serverStatus)
     }
 
@@ -354,12 +444,12 @@ enum WidgetAPI {
         let features: [Feature]
     }
 
-    static func recommendations(_ snapshot: WidgetBridge.Snapshot, when: Date?) async throws -> Response {
+    static func recommendations(_ snapshot: WidgetBridge.Snapshot, when: Date?, limit: Int = 3) async throws -> Response {
         var query = [
             URLQueryItem(name: "lat", value: String(snapshot.latitude)),
             URLQueryItem(name: "lon", value: String(snapshot.longitude)),
             URLQueryItem(name: "radius", value: "10000"),
-            URLQueryItem(name: "limit", value: "3"),
+            URLQueryItem(name: "limit", value: String(limit)),
         ]
         if let when { query.append(URLQueryItem(name: "when", value: ISO8601DateFormatter().string(from: when))) }
         let data = try await get(snapshot, path: "/v1/recommendations", query: query)
@@ -418,9 +508,16 @@ enum WidgetAPI {
 enum WidgetReason {
     static func text(_ code: String) -> String? {
         switch code {
+        case "weather.clear": String(localized: "Clear skies")
+        case "weather.rain_risk": String(localized: "Rain likely")
+        case "weather.hot": String(localized: "Hot weather")
+        case "weather.cold": String(localized: "Cold weather")
         case "weather.cloudy": String(localized: "Overcast")
+        case "ground.wet": String(localized: "Grass may still be wet")
+        case "ground.damp": String(localized: "Grass may still be damp")
         case "crowd.low": String(localized: "Usually quiet at this hour")
         case "crowd.moderate": String(localized: "Some people around")
+        case "crowd.high": String(localized: "Usually busy at this hour")
         case "amenity.well_equipped": String(localized: "Good facilities nearby")
         case "fresh.recent": String(localized: "Recently verified")
         default: nil
@@ -504,11 +601,12 @@ struct BestNowWidgetView: View {
     }
 
     private var focusURL: URL {
+        if case .plusRequired = entry.state { return WidgetBridge.paywallURL }
         switch focus {
-        case .plan(let plan): WidgetBridge.spotURL(plan.window.spotID, at: plan.window.start)
-        case .decision(let window): WidgetBridge.spotURL(window.spotID, at: window.start)
-        case .spot(let spot): WidgetBridge.spotURL(spot.id, at: entryHourForLinks)
-        case .none: WidgetBridge.appURL
+        case .plan(let plan): return WidgetBridge.spotURL(plan.window.spotID, at: plan.window.start)
+        case .decision(let window): return WidgetBridge.spotURL(window.spotID, at: window.start)
+        case .spot(let spot): return WidgetBridge.spotURL(spot.id, at: entryHourForLinks)
+        case .none: return WidgetBridge.appURL
         }
     }
 
@@ -524,6 +622,7 @@ struct BestNowWidgetView: View {
     }
 
     private var hourLabel: String {
+        if case .plusRequired = entry.state { return String(localized: "Plus") }
         switch focus {
         case .plan:
             return String(localized: "Your plan")
@@ -655,8 +754,15 @@ struct BestNowWidgetView: View {
             shown.insert(window.spotID)
         }
         for spot in spots where !shown.contains(spot.id) {
-            rows.append(Row(title: spot.name, detail: nil, trailing: distance(spot.distanceM), score: spot.score,
+            rows.append(Row(title: spot.name, detail: nil, trailing: spot.distanceM.map(distance), score: spot.score,
                             url: WidgetBridge.spotURL(spot.id, at: entryHourForLinks)))
+        }
+        for slot in entry.upcomingHours {
+            let slotWindow = WidgetWindow(spotID: slot.spotID, name: "", timeZone: slot.timeZone,
+                                          start: slot.hour, end: slot.hour.addingTimeInterval(3600), score: slot.score)
+            let label = "\(WidgetFormat.day(slotWindow)) \(WidgetFormat.hour(slot.hour, in: slot.timeZone))"
+            rows.append(Row(title: label, detail: nil, trailing: nil, score: slot.score,
+                            url: WidgetBridge.spotURL(slot.spotID, at: slot.hour)))
         }
         return rows
     }
@@ -680,6 +786,16 @@ struct BestNowWidgetView: View {
             Text("Open Pickhour and choose a place.")
         case .empty:
             Text("No spots near this place yet.")
+        case .plusRequired:
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Pickhour Plus", systemImage: "lock.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("Custom widget places come with Plus.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
         case .failed:
             Text("Can't load scores right now.")
         case .spots:
@@ -706,6 +822,7 @@ struct BestNowWidgetView: View {
             switch entry.state {
             case .noPlace: Text("Choose a place in Pickhour")
             case .empty: Text("No picnic spots nearby")
+            case .plusRequired: Text("Custom places require Plus")
             case .failed, .spots: Text("Scores unavailable")
             }
         }
@@ -745,6 +862,7 @@ struct BestNowWidgetView: View {
         switch entry.state {
         case .noPlace: "mappin.slash"
         case .empty: "map"
+        case .plusRequired: "lock.fill"
         case .failed, .spots: "wifi.slash"
         }
     }
@@ -753,6 +871,7 @@ struct BestNowWidgetView: View {
         switch entry.state {
         case .noPlace: String(localized: "Choose a place in Pickhour")
         case .empty: String(localized: "No picnic spots nearby")
+        case .plusRequired: String(localized: "Custom places require Plus")
         case .failed, .spots: String(localized: "Scores unavailable")
         }
     }

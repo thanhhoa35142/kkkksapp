@@ -7,8 +7,9 @@ import Observation
 final class AlertsStore {
     enum SaveResult { case saved, needsPlus, failed(String) }
 
-    /// Mirrors the server's Free limit (shown on the paywall).
+    /// Mirrors the server's Free and Plus limits (shown on the paywall).
     static let freeLimit = 1
+    static let plusLimit = 20
 
     private(set) var rules: [AlertRule] = []
     private(set) var names: [UUID: String] = [:]

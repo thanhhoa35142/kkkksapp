@@ -10,17 +10,20 @@ struct SettingsScreen: View {
     @Environment(AppState.self) private var app
     @Environment(\.openURL) private var openURL
     @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(UnitPreference.temperatureKey) private var temperature = UnitPreference.automatic.rawValue
     @AppStorage(UnitPreference.distanceKey) private var distance = UnitPreference.automatic.rawValue
     @AppStorage("onboardingDone") private var onboardingDone = true
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var confirmDelete = false
     @State private var isRestoring = false
+    @State private var restoreMessage: String?
     @State private var showManageSubscriptions = false
 
     var body: some View {
         Form {
             planSection
+            syncSection
             unitsSection
             notificationsSection
             permissionsSection
@@ -33,6 +36,13 @@ struct SettingsScreen: View {
         .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
         #endif
         .task { notificationStatus = await PushManager.shared.authorizationStatus() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { notificationStatus = await PushManager.shared.authorizationStatus() }
+        }
+        .onChange(of: distance) { _, _ in
+            app.syncWidgetUnits()
+        }
         .confirmationDialog("Delete your data?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete My Data", role: .destructive) {
                 Task {
@@ -69,11 +79,45 @@ struct SettingsScreen: View {
             Button(isRestoring ? "Restoring…" : "Restore Purchases") {
                 Task {
                     isRestoring = true
-                    await app.restorePurchases()
+                    restoreMessage = nil
+                    let active = await app.restorePurchases()
                     isRestoring = false
+                    restoreMessage = active
+                        ? String(localized: "Plus is active.")
+                        : String(localized: "No active Plus subscription found.")
                 }
             }
             .disabled(isRestoring)
+            if let restoreMessage {
+                Text(restoreMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var syncSection: some View {
+        Section {
+            if app.isPlus {
+                Toggle("iCloud Sync", isOn: Binding(
+                    get: { app.cloudSync.isEnabled },
+                    set: { app.cloudSync.isEnabled = $0 }
+                ))
+            } else {
+                Button {
+                    app.paywall = .saved
+                } label: {
+                    LabeledContent {
+                        Image(systemName: "lock.fill")
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Text("iCloud Sync")
+                    }
+                }
+                .tint(.primary)
+            }
+        } footer: {
+            Text("Keeps your saved places and plans in sync across iPhone, iPad and Mac.")
         }
     }
 

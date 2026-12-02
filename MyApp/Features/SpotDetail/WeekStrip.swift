@@ -53,7 +53,13 @@ struct WeekStrip: View {
             // stays inside a 1/7 column on a 375 pt phone.
             ScoreBadge(score: day.best?.score, diameter: 36, maxTypeScale: 1.15)
             Group {
-                if day.locked {
+                if day.locked, let best = day.best {
+                    HStack(spacing: 2) {
+                        Text(Format.hour(best.tsHour, in: timeZone))
+                        Image(systemName: "lock.fill")
+                            .imageScale(.small)
+                    }
+                } else if day.locked {
                     Image(systemName: "lock.fill")
                         .imageScale(.small)
                 } else if let best = day.best {

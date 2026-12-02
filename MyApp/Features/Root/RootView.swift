@@ -13,32 +13,41 @@ struct RootView: View {
         @Bindable var app = app
         layout
             .sheet(item: $app.paywall, onDismiss: { app.paywallDidDismiss() }) { reason in
-                PaywallSheet(reason: reason)
+                NavigationStack {
+                    PaywallSheet(reason: reason, showsCloseButton: true)
+                }
             }
             .paywallSurvey()
             .modifier(WidgetPlanSync())
             .modifier(PlanRouting())
             .modifier(NudgeHomeSync())
+            .modifier(CloudSyncModifier())
             .onboardingCover(isPresented: Binding(
                 get: { !onboardingDone },
                 set: { if !$0 { onboardingDone = true } }
             ), fullScreen: isCompact)
-            .onChange(of: DeepLinkRouter.shared.pendingSpotID) { _, newValue in
-                guard newValue != nil, let id = DeepLinkRouter.shared.consume() else { return }
-                // Good-day push: the best window's hour, if still usable.
-                if let raw = DeepLinkRouter.shared.consumeHour(),
-                   let hour = PlanLink.usableHour(raw, isPlus: app.isPlus) {
-                    app.detailFocus = AppState.DetailFocus(spotID: id, hour: hour)
-                    app.select(when: .at(hour))
-                }
-                app.selectedTab = .map
-                app.open(spotID: id, focusMap: true)
+            .task { consumePendingSpot() }
+            .onChange(of: DeepLinkRouter.shared.pendingSpotID) { _, _ in
+                consumePendingSpot()
             }
             .onOpenURL { url in openLink(url) }
             // Universal links (share page) can arrive as a browsing activity.
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 if let url = activity.webpageURL { openLink(url) }
             }
+    }
+
+    private func consumePendingSpot() {
+        guard DeepLinkRouter.shared.pendingSpotID != nil,
+              let id = DeepLinkRouter.shared.consume() else { return }
+        // Good-day push: the best window's hour, if still usable.
+        if let raw = DeepLinkRouter.shared.consumeHour(),
+           let hour = PlanLink.usableHour(raw, isPlus: app.isPlus) {
+            app.detailFocus = AppState.DetailFocus(spotID: id, hour: hour)
+            app.select(when: .at(hour))
+        }
+        app.selectedTab = .map
+        app.open(spotID: id, focusMap: true)
     }
 
     /// Plan links open the plan sheet. Spot links, optionally at an hour (`?at=`, `PlanLink`) and tagged
@@ -56,6 +65,10 @@ struct RootView: View {
         let fromWidget = PlanLink.source(of: url) == PlanLink.widgetSource
         if fromWidget {
             app.track("widget_opened", ["hasSpot": .bool(id != nil)])
+        }
+        if url.scheme == "pickhour" && url.host == "paywall" {
+            if !app.isPlus { app.paywall = .widgets }
+            return
         }
         guard let id else { return }
         app.track("deep_link_opened", ["host": .string(url.host ?? "")])

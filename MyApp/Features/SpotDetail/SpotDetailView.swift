@@ -78,6 +78,17 @@ struct SpotDetailView: View {
 
     var body: some View {
         List {
+            if let offlineAt = model.offlineUpdatedAt {
+                Section {
+                    Label {
+                        Text("Offline · Updated \(offlineAt, style: .relative) ago")
+                    } icon: {
+                        Image(systemName: "wifi.slash")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
             if context != .mapSheet {
                 headerSection
             }
@@ -124,6 +135,10 @@ struct SpotDetailView: View {
             isNearSpot = false
             reportSent = false
             await model.load(id: spotID)
+            if let detail = model.detail, app.summaries[spotID] == nil {
+                app.remember([SpotSummary(detail)])
+                if app.selectedSpotID == spotID { app.mapFocusVersion += 1 }
+            }
             applyFocus(focusHour)
             applyPendingFocus()
             app.track("spot_opened", ["kind": .string(model.detail?.kind ?? summary?.kind ?? "")])
@@ -307,6 +322,7 @@ struct SpotDetailView: View {
                     app.track("directions_opened")
                 } label: {
                     Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                        .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)

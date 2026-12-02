@@ -114,7 +114,10 @@ struct GetawaysScreen: View {
             onClose()
         } label: {
             GetawayRow(city: city,
-                       distanceMeters: GetawayRules.distanceMeters(from: app.location.coordinate, to: city),
+                       distanceMeters: GetawayRules.distanceMeters(
+                           from: GetawayRules.origin(place: app.place, fix: app.location.coordinate),
+                           to: city
+                       ),
                        isHome: city.slug == homeSlug)
         }
         .tint(.primary)

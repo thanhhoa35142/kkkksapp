@@ -112,7 +112,9 @@ private struct ExploreSidebar: View {
                 AlertEditorSheet(editing: rule, app: app)
             }
             .sheet(isPresented: $showCityPicker, onDismiss: { app.presentDeferredPaywall() }) {
-                NavigationStack { CityPickerList(showsGetaways: true) { showCityPicker = false } }
+                NavigationStack {
+                    CityPickerList(showsGetaways: true, showsCloseButton: true) { showCityPicker = false }
+                }
                     .frame(minWidth: 360, minHeight: 480)
             }
             .getawaysSheet(sized: true)
@@ -120,7 +122,7 @@ private struct ExploreSidebar: View {
         .task(id: ReloadKey(when: app.when, place: app.place, plus: app.isPlus, filters: app.filters)) { await reload() }
         .task(id: favorites.map(\.spotID)) { await saved.load(favorites: favorites, when: app.when) }
         .task(id: PlanKey(ids: favorites.map(\.spotID), plus: app.isPlus)) {
-            if app.isPlus { await plan.load(favorites: favorites) }
+            if !favorites.isEmpty { await plan.load(favorites: favorites) }
         }
         .onChange(of: app.selectedSpotID) { _, _ in app.mapFocusVersion += 1 }
     }

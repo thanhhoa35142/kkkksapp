@@ -28,7 +28,7 @@ struct WhenMenu: View {
                 .monospacedDigit()
         }
         .accessibilityLabel(Text("Time: \(app.when.label)"))
-        .sheet(isPresented: $showPicker) {
+        .sheet(isPresented: $showPicker, onDismiss: { app.presentDeferredPaywall() }) {
             WhenPickerSheet()
         }
     }
@@ -89,9 +89,21 @@ struct WhenPickerSheet: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
+                            if selection.needsPlus() && !app.isPlus {
+                                app.deferredPaywall = .forecast
+                            } else {
+                                app.select(when: selection)
+                            }
                             dismiss()
-                            app.select(when: selection)
                         }
+                    }
+                }
+                .onAppear {
+                    let current = app.when.resolved
+                    let currentDay = Calendar.current.startOfDay(for: current)
+                    if range.contains(currentDay) {
+                        day = currentDay
+                        hour = Calendar.current.component(.hour, from: current)
                     }
                 }
         }
@@ -171,9 +183,14 @@ struct PlaceMenu: View {
 struct CityPickerList: View {
     /// Adds the "Great This Weekend" section on top (not in onboarding).
     var showsGetaways = false
+    /// Adds a Cancel toolbar button when presented as a standalone sheet (needed on macOS).
+    var showsCloseButton = false
+    /// Escape hatch in onboarding when packs fail to load offline.
+    var onSkip: (() -> Void)? = nil
     var onPicked: () -> Void
 
     @Environment(AppState.self) private var app
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var weekend = GetawaysModel()
     @State private var trackedSection = false
@@ -225,6 +242,9 @@ struct CityPickerList: View {
                         Text(error)
                     } actions: {
                         Button("Try Again") { Task { await app.loadPacksIfNeeded() } }
+                        if let onSkip {
+                            Button("Not Now", action: onSkip)
+                        }
                     }
                 } else {
                     ProgressView()
@@ -235,6 +255,13 @@ struct CityPickerList: View {
         }
         .navigationTitle("Choose a City")
         .inlineTitle()
+        .toolbar {
+            if showsCloseButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
         .searchable(text: $query, prompt: "City or country")
         .task { await app.loadPacksIfNeeded() }
         .task(id: app.isPlus) { await loadWeekend() }
@@ -255,7 +282,10 @@ struct CityPickerList: View {
                         onPicked()
                     } label: {
                         GetawayRow(city: city,
-                                   distanceMeters: GetawayRules.distanceMeters(from: app.location.coordinate, to: city),
+                                   distanceMeters: GetawayRules.distanceMeters(
+                                       from: GetawayRules.origin(place: app.place, fix: app.location.coordinate),
+                                       to: city
+                                   ),
                                    isHome: city.slug == homeSlug)
                     }
                     .tint(.primary)

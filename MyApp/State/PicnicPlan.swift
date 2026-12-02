@@ -56,6 +56,17 @@ final class PicnicPlan {
         createdAt = .now
     }
 
+    init(cloud: CloudPlan) {
+        planID = cloud.planID
+        spotID = cloud.spotID
+        spotName = cloud.spotName
+        tz = cloud.tz
+        start = cloud.start
+        end = cloud.end
+        scoreAtSave = cloud.scoreAtSave
+        createdAt = cloud.createdAt
+    }
+
     var timeZone: TimeZone { TimeZone(identifier: tz) ?? .current }
 
     var window: PlanWindow {
@@ -67,7 +78,7 @@ final class PicnicPlan {
 
     var snapshot: PlanSnapshot {
         PlanSnapshot(spotID: spotID, spotName: spotName, tz: tz, start: start, end: end,
-                     scoreAtSave: scoreAtSave, serverStatus: serverStatus)
+                     scoreAtSave: scoreAtSave, serverStatus: serverStatus, serverScore: serverScore)
     }
 
     var isSynced: Bool { serverID != nil }
@@ -167,6 +178,7 @@ enum PicnicPlans {
 @MainActor @Observable
 final class PlanStatusModel {
     private(set) var statuses: [UUID: PlanStatus] = [:]
+    private(set) var scores: [UUID: Int] = [:]
 
     /// Ended plans are skipped (no forecast for past hours).
     func load(plans: [PicnicPlan], now: Date = .now) async {
@@ -174,7 +186,11 @@ final class PlanStatusModel {
         let inputs = upcoming.map { (planID: $0.planID, spotID: $0.spotID, start: $0.start, end: $0.end,
                                      scoreAtSave: $0.scoreAtSave) }
         let spotIDs = Array(Set(inputs.map(\.spotID)))
-        guard !spotIDs.isEmpty else { statuses = [:]; return }
+        guard !spotIDs.isEmpty else {
+            statuses = [:]
+            scores = [:]
+            return
+        }
 
         var hoursBySpot: [UUID: [ScoredHour]] = [:]
         await withTaskGroup(of: (UUID, [ScoredHour]?).self) { group in
@@ -190,12 +206,18 @@ final class PlanStatusModel {
         }
         if Task.isCancelled { return }
         var result: [UUID: PlanStatus] = [:]
+        var scoreResult: [UUID: Int] = [:]
         for input in inputs {
-            guard let hours = hoursBySpot[input.spotID],
-                  let status = PlanStatus.classify(hours: hours, start: input.start, end: input.end,
-                                                   scoreAtSave: input.scoreAtSave) else { continue }
-            result[input.planID] = status
+            guard let hours = hoursBySpot[input.spotID] else { continue }
+            if let status = PlanStatus.classify(hours: hours, start: input.start, end: input.end,
+                                                scoreAtSave: input.scoreAtSave) {
+                result[input.planID] = status
+            }
+            if let score = PlanStatus.meanScore(hours: hours, start: input.start, end: input.end) {
+                scoreResult[input.planID] = score
+            }
         }
         statuses = result
+        scores = scoreResult
     }
 }

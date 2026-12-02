@@ -73,9 +73,9 @@ struct GetawayRow: View {
                 .frame(width: Self.leadingColumn)
                 .accessibilityHidden(true)
             if let days = GetawayRules.dayScoresLine(city) {
-                Text("Weather \(days)")
+                Text("Weather score · \(days)")
             } else {
-                Text("Weather \(city.weatherScore)")
+                Text("Weather score · \(city.weatherScore)")
             }
         }
         .font(.subheadline)

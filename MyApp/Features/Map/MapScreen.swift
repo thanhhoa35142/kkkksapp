@@ -66,6 +66,11 @@ struct MapContainer: View {
     @State private var search = LocalSearch()
     @State private var focus: MapFocus?
     @State private var isScrubbing = false
+    @State private var timelapseExpanded = false
+
+    private var isTimelapseOpen: Bool {
+        showsTimelapse && (timelapseExpanded || model.isPlaying || model.previewHour != nil)
+    }
 
     var body: some View {
         SpotMapView(
@@ -74,15 +79,36 @@ struct MapContainer: View {
             selection: selection,
             focus: focus,
             onSelect: select,
-            onRegionChange: { model.regionChanged($0) },
+            onRegionChange: { region in
+                model.regionChanged(region)
+                search.setRegion(region)
+            },
             onUserPan: { model.pause() }
         )
         .ignoresSafeArea(edges: .bottom)
         .overlay(alignment: .top) { statusOverlay }
+        .overlay(alignment: .bottomTrailing) {
+            if !app.location.isDenied && !(hidesTimelapseWhenSelected && selection != nil) {
+                Button {
+                    Task { await focusOnUserLocation() }
+                } label: {
+                    Image(systemName: "location")
+                        .font(.body.weight(.medium))
+                        .frame(width: 40, height: 40)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Current Location"))
+                .padding(.trailing, 16)
+                .padding(.bottom, isTimelapseOpen ? 124 : (showsTimelapse ? 68 : 32))
+            }
+        }
         .overlay(alignment: .bottom) {
             VStack(spacing: 6) {
-                if showsTimelapse {
+                if isTimelapseOpen {
                     timelapseBar
+                } else if showsTimelapse {
+                    timelapseToggle
                 }
                 // Centered: Apple's own "Legal" sits bottom-left (iOS) and the
                 // zoom controls bottom-right (Mac), so the middle stays free.
@@ -94,6 +120,9 @@ struct MapContainer: View {
             .padding(.bottom, 6)
         }
         .searchable(text: $search.query, prompt: "Search places")
+        .onSubmit(of: .search) {
+            Task { await submitSearch() }
+        }
         .searchSuggestions {
             ForEach(search.results) { result in
                 Button {
@@ -108,14 +137,17 @@ struct MapContainer: View {
                 }
             }
         }
-        .task(id: LoadKey(region: model.regionVersion, when: app.when, filters: app.filters)) {
+        .task(id: LoadKey(region: model.regionVersion, when: app.when, plus: app.isPlus, filters: app.filters)) {
             // Debounce: load once the map stops moving.
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             await model.load(when: app.when, app: app)
         }
         .task(id: app.place) { await focusOnPlace() }
         .onChange(of: app.mapFocusVersion) { _, _ in focusOnSelection() }
-        .onChange(of: app.when) { _, _ in model.resetTimelapse() }
+        .onChange(of: app.when) { _, _ in
+            model.resetTimelapse()
+            timelapseExpanded = false
+        }
         .onChange(of: search.query) { _, _ in search.update() }
         .onChange(of: reduceMotion) { _, on in if on { model.pause() } }
         .onAppear { focusOnSelection() }
@@ -147,12 +179,44 @@ struct MapContainer: View {
                 .background(.regularMaterial, in: Capsule())
                 .padding(.top, 8)
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+        } else if let error = model.error, !model.isLoading {
+            HStack(spacing: 10) {
+                Text(error)
+                    .font(.footnote)
+                    .lineLimit(2)
+                Button("Try Again") {
+                    Task { await model.load(when: app.when, app: app) }
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
         } else if model.isLoading && model.features.isEmpty {
             ProgressView()
                 .padding(10)
                 .background(.regularMaterial, in: Capsule())
                 .padding(.top, 8)
         }
+    }
+
+    /// Compact pill when time-lapse is idle so the bottom of the map stays clear.
+    private var timelapseToggle: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                timelapseExpanded = true
+            }
+        } label: {
+            Label("Time-lapse", systemImage: "play.fill")
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("map.timelapseToggle")
     }
 
     /// M1 time-lapse: the hour label is the anchor; a flat sparkline of the
@@ -174,8 +238,12 @@ struct MapContainer: View {
                 Spacer(minLength: 8)
                 if !reduceMotion {
                     Button {
-                        model.isPlaying ? model.pause() : model.play()
-                        app.track("timelapse_play")
+                        if model.isPlaying {
+                            model.pause()
+                        } else {
+                            model.play()
+                            app.track("timelapse_play")
+                        }
                     } label: {
                         Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                             .frame(width: 20)
@@ -184,6 +252,19 @@ struct MapContainer: View {
                     .buttonBorderShape(.circle)
                     .accessibilityLabel(model.isPlaying ? "Pause" : "Play hours")
                 }
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        model.resetTimelapse()
+                        timelapseExpanded = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 20)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Close")
             }
             HourSparkline(values: model.hourlyAverages, selected: model.hourOffset ?? 0)
                 .frame(height: 22)
@@ -229,8 +310,24 @@ struct MapContainer: View {
                          latitude: coordinate.latitude, longitude: coordinate.longitude, span: 0.02)
     }
 
+    private func focusOnUserLocation() async {
+        if !app.location.isAuthorized {
+            _ = await app.location.requestAuthorization()
+        }
+        guard app.location.isAuthorized, let coordinate = await app.location.currentCoordinate() else { return }
+        focus = MapFocus(version: (focus?.version ?? 0) + 1,
+                         latitude: coordinate.latitude, longitude: coordinate.longitude, span: 0.04)
+    }
+
     private func go(to result: LocalSearch.Result) async {
         guard let coordinate = await search.resolve(result) else { return }
+        focus = MapFocus(version: (focus?.version ?? 0) + 1,
+                         latitude: coordinate.latitude, longitude: coordinate.longitude, span: 0.05)
+        search.query = ""
+    }
+
+    private func submitSearch() async {
+        guard let coordinate = await search.resolveQuery(search.query) else { return }
         focus = MapFocus(version: (focus?.version ?? 0) + 1,
                          latitude: coordinate.latitude, longitude: coordinate.longitude, span: 0.05)
         search.query = ""
@@ -239,6 +336,7 @@ struct MapContainer: View {
     private struct LoadKey: Equatable {
         let region: Int
         let when: WhenSelection
+        let plus: Bool
         let filters: SpotFilters
     }
 }

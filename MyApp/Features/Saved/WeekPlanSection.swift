@@ -86,15 +86,27 @@ struct WeekPlanSection: View {
 
     private var spotIDs: [UUID] { favorites.map(\.spotID) }
 
+    private var freeTeaser: String? {
+        guard !app.isPlus, plan.phase == .loaded, !plan.days.isEmpty,
+              let peak = plan.days.map(\.score).max() else { return nil }
+        let count = plan.days.count
+        if count == 1 {
+            return String(localized: "1 good picnic day this week · peaks at \(peak)")
+        }
+        return String(localized: "\(count) good picnic days this week · peaks at \(peak)")
+    }
+
     var body: some View {
         Section {
             if app.isPlus {
                 plusContent
             } else {
                 Button {
+                    app.plannerTeaser = freeTeaser
                     app.paywall = .planner
                 } label: {
-                    Label("See the best times this week", systemImage: "lock.fill")
+                    Label(freeTeaser ?? String(localized: "See the best times this week"), systemImage: "lock.fill")
+                        .monospacedDigit()
                 }
             }
         } header: {
@@ -152,7 +164,7 @@ struct WeekPlanSection: View {
             CalendarEventSheet(
                 title: String(localized: "Picnic at \(window.spotName)"),
                 start: window.start, end: window.end, timeZone: window.timeZone,
-                url: mapsURL(for: window)) { calendarWindow = nil }
+                url: SpotLink.shareURL(spotID: window.spotID, at: window.start) ?? mapsURL(for: window)) { calendarWindow = nil }
                 .ignoresSafeArea()
         }
         #endif
@@ -162,7 +174,7 @@ struct WeekPlanSection: View {
     private func row(_ window: PlanWindow) -> some View {
         switch rowStyle {
         case .push:
-            NavigationLink(value: window.spotID) { PlanWindowRow(window: window) }
+            NavigationLink(value: SpotHourLink(spotID: window.spotID, hour: window.start)) { PlanWindowRow(window: window) }
                 .simultaneousGesture(TapGesture().onEnded { app.track("plan_opened") })
                 .contextMenu { planActions(window) }
                 .swipeActions(edge: .leading) {
@@ -174,6 +186,10 @@ struct WeekPlanSection: View {
         case .select:
             PlanWindowRow(window: window)
                 .tag(window.spotID)
+                .simultaneousGesture(TapGesture().onEnded {
+                    app.detailFocus = AppState.DetailFocus(spotID: window.spotID, hour: window.start)
+                    app.track("plan_opened")
+                })
                 .contextMenu { planActions(window) }
         }
     }

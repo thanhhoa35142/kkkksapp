@@ -15,5 +15,8 @@
     <array>
         <string>applinks:pickhour.app</string>
     </array>
+    <!-- Plus iCloud sync for saved places and plans across iPhone, iPad and Mac. -->
+    <key>com.apple.developer.ubiquity-kvstore-identifier</key>
+    <string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
 </dict>
 </plist>

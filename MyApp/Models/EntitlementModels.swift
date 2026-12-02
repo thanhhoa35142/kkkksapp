@@ -4,7 +4,7 @@ import Foundation
 // `plan` is a plain string on the wire ("free" | "plus") — kept as String so an
 // unknown future plan degrades gracefully instead of failing to decode.
 
-struct Entitlement: Decodable {
+struct Entitlement: Codable {
     let plan: String
     let productId: String?
     let expiresAt: Date?
@@ -15,6 +15,13 @@ struct Entitlement: Decodable {
 
     var isPlus: Bool { plan == "plus" }
     var isFamilyShared: Bool { ownership == "family_shared" }
+
+    /// Whether a cached entitlement is still valid offline.
+    func isValid(at now: Date = .now) -> Bool {
+        guard isPlus else { return false }
+        if let expiresAt { return expiresAt > now }
+        return true
+    }
 }
 
 /// `POST /v1/entitlement/link` — attach a StoreKit 2 signed transaction (JWS)

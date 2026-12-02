@@ -82,6 +82,9 @@ final class AppState {
     /// Real Free-plan data for the locked day that opened the paywall
     /// ("Saturday peaks at 87 at 2 PM"). Cleared when the paywall closes.
     var paywallTeaser: ForecastTeaser?
+    /// Real Free-plan summary from Saved › This Week ("4 good picnic days this
+    /// week · peaks at 87"). Cleared when the paywall closes.
+    var plannerTeaser: String?
     /// Non-nil = exit survey showing for a paywall opened from this point.
     var survey: PaywallReason?
     private var lastPaywallReason: PaywallReason?
@@ -102,7 +105,7 @@ final class AppState {
 
     // Plan
     private(set) var entitlement: Entitlement?
-    var isPlus: Bool { entitlement?.isPlus ?? false }
+    var isPlus: Bool { entitlement?.isValid() ?? false }
 
     // Data shared across screens
     private(set) var packs: [CityPack] = []
@@ -114,6 +117,7 @@ final class AppState {
     let alerts = AlertsStore()
     let planSync = PlanSyncStore()
     let nudge = NudgeStore()
+    let cloudSync = CloudSyncStore()
 
     private let defaults = UserDefaults.standard
     private let api = AppConfig.apiClient
@@ -131,6 +135,12 @@ final class AppState {
         if let data = defaults.data(forKey: "filters"),
            let decoded = try? JSONDecoder().decode(SpotFilters.self, from: data) {
             filters = decoded
+        }
+        if !UITestFixtures.isActive,
+           let data = defaults.data(forKey: "entitlementCache"),
+           let decoded = try? JSONDecoder().decode(Entitlement.self, from: data),
+           decoded.isValid() {
+            entitlement = decoded
         }
         nudge.homeProvider = { [weak self] in self?.nudgeHome() }
     }
@@ -205,16 +215,30 @@ final class AppState {
         rounded.longitude = (snapshot.longitude * 100).rounded() / 100
         guard WidgetBridge.load() != rounded else { return }
         WidgetBridge.save(snapshot)
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.bestNowKind)
+        reloadWidgets()
     }
 
-    /// Keeps the widget's Free / Plus hour limit in step with the plan
+    /// Keeps the widgets' Free / Plus hour limit in step with the plan
     /// (the snapshot is otherwise written only when the place changes).
     func syncWidgetEntitlement() {
         guard var snapshot = WidgetBridge.load(), snapshot.isPlus != isPlus else { return }
         snapshot.isPlus = isPlus
         WidgetBridge.save(snapshot)
+        reloadWidgets()
+    }
+
+    /// Keeps the widgets' distance unit in step with Settings.
+    func syncWidgetUnits() {
+        let metric = Self.usesMetricDistance
+        guard var snapshot = WidgetBridge.load(), snapshot.usesMetric != metric else { return }
+        snapshot.usesMetric = metric
+        WidgetBridge.save(snapshot)
+        reloadWidgets()
+    }
+
+    private func reloadWidgets() {
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.bestNowKind)
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.weekendKind)
     }
 
     private static var usesMetricDistance: Bool {
@@ -358,7 +382,8 @@ final class AppState {
         async let entitlementAndLink: Void = refreshAndLinkEntitlements()
         async let alertRules: Void = alerts.load()
         async let nudgeSync: Void = nudge.syncIfNeeded()
-        _ = await (versionCheck, push, entitlementAndLink, alertRules, nudgeSync)
+        async let packsSync: Void = loadPacksIfNeeded()
+        _ = await (versionCheck, push, entitlementAndLink, alertRules, nudgeSync, packsSync)
 
         await EventQueue.shared.flush(client: api, deviceID: deviceID)
     }
@@ -384,20 +409,63 @@ final class AppState {
 
     func refreshEntitlement() async {
         do {
-            entitlement = try await api.entitlement(deviceID: DeviceIdentity.deviceID)
+            let fresh = try await api.entitlement(deviceID: DeviceIdentity.deviceID)
+            entitlement = fresh
+            cacheEntitlement(fresh)
+            syncWidgetEntitlement()
         } catch {
             Log.store.error("entitlement failed: \(ErrorSummary.describe(error), privacy: .public)")
+            if entitlement == nil {
+                await fallbackToStoreKitEntitlement()
+            }
+        }
+    }
+
+    /// Offline fallback: when the backend is unreachable and nothing is cached
+    /// yet, trust locally verified StoreKit 2 entitlements until the next sync.
+    private func fallbackToStoreKitEntitlement() async {
+        guard !UITestFixtures.isActive else { return }
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result,
+                  PaywallSheet.productIDs.contains(transaction.productID),
+                  transaction.revocationDate == nil,
+                  (transaction.expirationDate.map { $0 > .now } ?? true) else { continue }
+            let local = Entitlement(
+                plan: "plus",
+                productId: transaction.productID,
+                expiresAt: transaction.expirationDate,
+                isTrial: nil,
+                autoRenew: nil,
+                ownership: transaction.ownershipType == .familyShared ? "family_shared" : "purchased"
+            )
+            entitlement = local
+            cacheEntitlement(local)
+            syncWidgetEntitlement()
+            return
+        }
+    }
+
+    private func cacheEntitlement(_ value: Entitlement?) {
+        guard !UITestFixtures.isActive else { return }
+        if let value, value.isValid(), let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: "entitlementCache")
+        } else {
+            defaults.removeObject(forKey: "entitlementCache")
         }
     }
 
     /// Sends a StoreKit signed transaction to the backend, then reloads the plan.
-    func link(signedTransaction jws: String) async {
+    /// Returns true when the server accepted the transaction and Plus is active.
+    @discardableResult
+    func link(signedTransaction jws: String) async -> Bool {
         do {
             _ = try await api.linkTransaction(signedTransaction: jws)
         } catch {
             Log.store.error("link transaction failed: \(ErrorSummary.describe(error), privacy: .public)")
+            return false
         }
         await refreshEntitlement()
+        return isPlus
     }
 
     /// Launch: a device that holds an App Store entitlement the backend does
@@ -423,7 +491,9 @@ final class AppState {
     }
 
     /// Restore: re-syncs with the App Store and links current entitlements.
-    func restorePurchases() async {
+    /// Returns true when Plus is active after syncing.
+    @discardableResult
+    func restorePurchases() async -> Bool {
         do { try await AppStore.sync() } catch {
             Log.store.error("AppStore.sync failed: \(ErrorSummary.describe(error), privacy: .public)")
         }
@@ -431,6 +501,7 @@ final class AppState {
             await link(signedTransaction: result.jwsRepresentation)
         }
         await refreshEntitlement()
+        return isPlus
     }
 
     // MARK: - Packs
@@ -441,9 +512,21 @@ final class AppState {
             packs = try await api.packs()
             packsError = nil
             movePlaceToCityCenter()
+            syncWidgetCities()
         } catch {
-            packsError = error.localizedDescription
+            packsError = LoadErrorMessage.text(for: error)
         }
+    }
+
+    /// Shares covered cities with the widget's App Intents picker.
+    private func syncWidgetCities() {
+        let cities = packs.compactMap { pack -> WidgetBridge.CitySnapshot? in
+            guard let coord = pack.coordinate else { return nil }
+            return WidgetBridge.CitySnapshot(
+                slug: pack.slug, name: pack.name, country: pack.country,
+                tz: pack.tz, latitude: coord.latitude, longitude: coord.longitude)
+        }
+        _ = WidgetBridge.saveCities(cities)
     }
 
     /// A city chosen before the backend knew the real centre is stored with the
@@ -485,6 +568,7 @@ final class AppState {
     /// the Alert editor — no survey on top of an unsaved form.
     func paywallDidDismiss() {
         paywallTeaser = nil
+        plannerTeaser = nil
         guard !purchasedInPaywall, !isPlus, let reason = lastPaywallReason else { return }
         lastPaywallReason = nil
         if PaywallSurvey.registerDismissal() {
@@ -517,11 +601,13 @@ final class AppState {
 
     /// Settings → Delete My Data: server device row, local queue, keychain.
     func deleteMyData() async {
+        let wasPlus = isPlus
         let id = DeviceIdentity.deviceID
         do { try await api.deleteDevice(id: id) } catch {
             Log.api.error("delete device failed: \(ErrorSummary.describe(error), privacy: .public)")
         }
         await EventQueue.shared.clear()
+        await ForecastCache.shared.clear()
         KeychainStore.delete(.deviceID)
         KeychainStore.delete(.apnsToken)
         KeychainStore.delete(.apnsEnv)
@@ -529,12 +615,15 @@ final class AppState {
         defaults.removeObject(forKey: "place")
         defaults.removeObject(forKey: "companions")
         defaults.removeObject(forKey: "filters")
+        defaults.removeObject(forKey: "entitlementCache")
         place = nil
         companions = []
         filters = SpotFilters()
+        summaries = [:]
         alerts.reset()
         planSync.reset()
         nudge.reset()
+        cloudSync.reset(clearCloud: wasPlus)
         planSheet = nil
         PaywallSurvey.reset()
         WidgetBridge.clear()

@@ -179,6 +179,9 @@ final class BestNowModel {
     private func loadWeather(lat: Double, lng: Double, force: Bool) async {
         let key = WeatherKey(lat: lat, lng: lng)
         guard force || Self.shouldFetchWeather(last: weatherFetch, key: key) else { return }
+        // Clear another city's weather immediately so the new city header never
+        // briefly displays the old city's temperatures while loading.
+        if weatherFetch?.key != key { weather = [] }
         do {
             let points = try await AppConfig.apiClient.nearbyWeather(lat: lat, lng: lng)
             guard !Task.isCancelled else { return }

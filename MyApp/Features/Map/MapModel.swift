@@ -32,6 +32,7 @@ final class MapModel {
     /// debounced load in the view.
     private(set) var region: MKCoordinateRegion?
     private(set) var regionVersion = 0
+    @ObservationIgnored private var generation = 0
 
     // Time-lapse
     var hourOffset: Int?
@@ -94,11 +95,13 @@ final class MapModel {
 
     func load(when: WhenSelection, app: AppState) async {
         guard let region else { return }
+        generation += 1
+        let gen = generation
         let span = max(region.span.latitudeDelta, region.span.longitudeDelta)
         tooWide = span > Self.maxSpan
         guard !tooWide else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer { if gen == generation { isLoading = false } }
         let from = when.resolved
         // Free: the time-lapse never runs past tomorrow (spec §15), so the
         // scrubbed hour can always become the app's "When".
@@ -111,6 +114,7 @@ final class MapModel {
                 hours: max(hours, 1),
                 includeArea: span < Self.outlineSpan,
                 filters: app.filters)
+            guard gen == generation, !Task.isCancelled else { return }
             features = collection.features
             loadedFrom = from
             error = nil
@@ -118,8 +122,11 @@ final class MapModel {
             if let offset = hourOffset, offset >= hoursAvailable { hourOffset = nil }
         } catch is CancellationError {
             return
+        } catch let err as URLError where err.code == .cancelled {
+            return
         } catch {
-            self.error = error.localizedDescription
+            guard gen == generation, !Task.isCancelled else { return }
+            self.error = LoadErrorMessage.text(for: error)
             Log.api.error("map spots failed: \(ErrorSummary.describe(error), privacy: .public)")
         }
     }

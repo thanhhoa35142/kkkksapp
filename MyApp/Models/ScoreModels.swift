@@ -1,6 +1,6 @@
 import Foundation
 
-struct Reason: Decodable {
+struct Reason: Codable {
     let code: String
     let params: [String: JSONValue]?
 }

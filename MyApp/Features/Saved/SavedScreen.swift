@@ -92,7 +92,7 @@ struct SavedScreen: View {
             }
             .refreshable {
                 await model.load(favorites: favorites, when: app.when)
-                if app.isPlus { await plan.load(favorites: favorites) }
+                if !favorites.isEmpty { await plan.load(favorites: favorites) }
                 await app.alerts.load()
             }
             .sheet(item: $editingAlert) { rule in
@@ -111,7 +111,7 @@ struct SavedScreen: View {
             await model.load(favorites: favorites, when: app.when)
         }
         .task(id: PlanKey(ids: favorites.map(\.spotID), plus: app.isPlus)) {
-            if app.isPlus { await plan.load(favorites: favorites) }
+            if !favorites.isEmpty { await plan.load(favorites: favorites) }
         }
     }
 

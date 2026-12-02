@@ -1,10 +1,10 @@
 import Foundation
 
 /// The language the screenshot suites run in. CI sets it per run with
-/// `TEST_RUNNER_SCREENSHOT_LANG=nl|de|es` (xcodebuild hands `TEST_RUNNER_*`
+/// `TEST_RUNNER_SCREENSHOT_LANG=nl|de|es|fr|it` (xcodebuild hands `TEST_RUNNER_*`
 /// variables to the test runner without the prefix); unset means English.
 enum ScreenshotLanguage {
-    static let locales = ["en": "en_US", "nl": "nl_NL", "de": "de_DE", "es": "es_ES"]
+    static let locales = ["en": "en_US", "nl": "nl_NL", "de": "de_DE", "es": "es_ES", "fr": "fr_FR", "it": "it_IT"]
 
     static let current: String = {
         let value = ProcessInfo.processInfo.environment["SCREENSHOT_LANG"] ?? "en"

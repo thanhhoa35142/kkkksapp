@@ -19,6 +19,9 @@ struct PlanDetailView: View {
     @State private var message: String?
     @State private var notificationsDenied = false
     @State private var applying = false
+    #if os(iOS)
+    @State private var showCalendar = false
+    #endif
 
     init(planID: UUID) {
         _planID = State(initialValue: planID)
@@ -52,6 +55,7 @@ struct PlanDetailView: View {
         let window = plan.window
         let ended = plan.isEnded()
         let status = plan.serverStatus ?? localStatus.statuses[plan.planID]
+        let currentScore = plan.serverScore ?? localStatus.scores[plan.planID] ?? plan.scoreAtSave
         return Form {
             Section {
                 HStack(spacing: 12) {
@@ -65,12 +69,12 @@ struct PlanDetailView: View {
                     }
                     Spacer(minLength: 8)
                     if !ended {
-                        ScoreBadge(score: plan.serverScore ?? plan.scoreAtSave, diameter: 44)
+                        ScoreBadge(score: currentScore, diameter: 44)
                     }
                 }
                 .accessibilityElement(children: .combine)
             } footer: {
-                if !ended, plan.serverScore != nil, plan.serverScore != plan.scoreAtSave {
+                if !ended, currentScore != plan.scoreAtSave {
                     Text("Scored \(plan.scoreAtSave) when you planned it.")
                 }
             }
@@ -90,15 +94,25 @@ struct PlanDetailView: View {
                     app.selectedTab = .map
                     app.open(spotID: plan.spotID, at: plan.start, focusMap: true)
                 }
+                #if os(iOS)
+                Button("Add to Calendar", systemImage: "calendar.badge.plus") {
+                    showCalendar = true
+                    app.track("plan_calendar", ["source": .string("detail")])
+                }
+                #endif
                 ShareLink(item: PicnicPlans.link(for: plan), subject: Text(window.spotName),
                           message: Text(window.shareText)) {
                     Label("Share Plan", systemImage: "square.and.arrow.up")
                 }
-                Button("Delete Plan", systemImage: "trash", role: .destructive) {
+                Button(role: .destructive) {
                     app.planSync.forget(serverID: plan.serverID)
                     context.delete(plan)
                     dismiss()
+                } label: {
+                    Label("Delete Plan", systemImage: "trash")
+                        .foregroundStyle(.red)
                 }
+                .tint(.red)
             } footer: {
                 if plan.isSynced {
                     Text("People with the link can see the spot, time and forecast, and follow the plan. They don't see who you are.")
@@ -106,6 +120,16 @@ struct PlanDetailView: View {
             }
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .sheet(isPresented: $showCalendar) {
+            CalendarEventSheet(
+                title: String(localized: "Picnic at \(window.spotName)"),
+                start: window.start, end: window.end, timeZone: window.timeZone,
+                url: PicnicPlans.link(for: plan)
+            ) { showCalendar = false }
+                .ignoresSafeArea()
+        }
+        #endif
         .task(id: plan.planID) {
             // The local check only when the server has no status for it.
             if plan.serverStatus == nil, !ended {

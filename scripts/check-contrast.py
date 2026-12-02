@@ -61,8 +61,14 @@ for target in ("MyApp", "PickhourWidget"):
               (f"{target} brand (dark)", accent["dark"], DARK)]
     if target == "MyApp":
         soft = colorset("MyApp/Assets.xcassets/MeadowSoft.colorset")
+        on_brand = colorset("MyApp/Assets.xcassets/OnMeadow.colorset")
         checks.append(("brand on MeadowSoft (light)", accent["light"], {"MeadowSoft": soft["light"]}))
         checks.append(("brand on MeadowSoft (dark)", accent["dark"], {"MeadowSoft": soft["dark"]}))
+        checks.append(("OnMeadow on brand (light)", on_brand["light"], {"brand": accent["light"]}))
+        checks.append(("OnMeadow on brand (dark)", on_brand["dark"], {"brand": accent["dark"]}))
+        checks.append(("OnMeadow on brand (dark+high)", on_brand["dark"], {"brand dark+high": accent["dark+high"]}))
+        checks.append(("brandMapGood glyph (light)", "144327", {"brandMapGood light": "B0CEBC"}))
+        checks.append(("brandMapGood glyph (dark)", "FFFFFF", {"brandMapGood dark": "2E6441"}))
     for name, fg, backgrounds in checks:
         for bg_name, bg in backgrounds.items():
             r = ratio(fg, bg)

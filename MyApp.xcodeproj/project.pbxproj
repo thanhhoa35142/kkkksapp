@@ -293,6 +293,8 @@
 				nl,
 				de,
 				es,
+				fr,
+				it,
 			);
 			mainGroup = 5D0000000000000000000001;
 			minimizedProjectReferenceProxies = 1;

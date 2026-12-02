@@ -21,6 +21,9 @@ extension Color {
     /// Light Meadow wash behind the score number / selected state.
     /// Meadow text on it: ≈ 5.6:1 in light mode.
     static let brandSoft = Color("MeadowSoft")
+    /// Text / glyph drawn on solid Meadow (`#FFFFFF` light, `#08210F` dark) so
+    /// prominent buttons and Great map pins stay ≥ 4.5:1 in Dark Mode (UI_SPEC §2).
+    static let onBrand = Color("OnMeadow")
 
     /// The grouped list's own background (behind a pinned header over a List).
     static var groupedBackground: Color {
@@ -34,18 +37,21 @@ extension Color {
 
 extension PlatformColor {
     static var brand: PlatformColor { PlatformColor(named: "AccentColor") ?? .systemGreen }
+    static var onBrand: PlatformColor {
+        PlatformColor(named: "OnMeadow") ?? dynamic(light: .white, dark: rgb(0x08, 0x21, 0x0F))
+    }
 
     /// Map only: Good-tier pin balloon, a lighter (light mode) / dimmer (dark
     /// mode) Meadow so 60 and 98 don't look identical on the map. Same hue,
     /// different intensity — never a new color (UI_SPEC §2, "MeadowMapGood").
-    /// Light #A1C4B0 with glyph #1F5E39 (≈ 4:1); dark #2E6441 with white (≈ 7:1).
+    /// Light #B0CEBC with glyph #144327 (≥ 6:1); dark #2E6441 with white (≈ 7:1).
     static var brandMapGood: PlatformColor {
-        dynamic(light: rgb(0xA1, 0xC4, 0xB0), dark: rgb(0x2E, 0x64, 0x41))
+        dynamic(light: rgb(0xB0, 0xCE, 0xBC), dark: rgb(0x2E, 0x64, 0x41))
     }
 
     /// Glyph (score number) on the Good-tier balloon.
     static var brandMapGoodGlyph: PlatformColor {
-        dynamic(light: rgb(0x1F, 0x5E, 0x39), dark: .white)
+        dynamic(light: rgb(0x14, 0x43, 0x27), dark: .white)
     }
 
     private static func rgb(_ r: Int, _ g: Int, _ b: Int) -> PlatformColor {
@@ -109,6 +115,7 @@ enum ScoreTier {
 
     var mapGlyph: PlatformColor {
         switch self {
+        case .great: .onBrand
         case .good: .brandMapGoodGlyph
         default: .white
         }

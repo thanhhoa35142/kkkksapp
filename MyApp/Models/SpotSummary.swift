@@ -73,6 +73,13 @@ extension SpotSummary {
                   latitude: favorite.latitude, longitude: favorite.longitude,
                   distanceM: nil, score: score)
     }
+
+    init(_ detail: SpotDetail, score: ScoreSnapshot? = nil) {
+        self.init(id: detail.id, kind: detail.kind, name: detail.name, names: detail.names,
+                  city: detail.city, tz: detail.tz,
+                  latitude: detail.coordinate?.latitude, longitude: detail.coordinate?.longitude,
+                  distanceM: nil, score: score)
+    }
 }
 
 extension SpotSummary {

@@ -29,6 +29,18 @@
             "state" : "translated",
             "value" : "Pickhour usa tu ubicación para mostrar sitios de pícnic cercanos y el mejor momento para ir."
           }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour utilise votre position pour afficher les lieux de pique-nique à proximité et le meilleur moment pour y aller."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour usa la tua posizione per mostrare i luoghi da picnic vicini e l'ora migliore per andarci."
+          }
         }
       }
     },
@@ -58,6 +70,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pickhour usa tu ubicación para mostrar sitios de pícnic cercanos y el mejor momento para ir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour utilise votre position pour afficher les lieux de pique-nique à proximité et le meilleur moment pour y aller."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour usa la tua posizione per mostrare i luoghi da picnic vicini e l'ora migliore per andarci."
           }
         }
       }
@@ -89,6 +113,18 @@
             "state" : "translated",
             "value" : "Pickhour"
           }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour"
+          }
         }
       }
     },
@@ -115,6 +151,18 @@
           }
         },
         "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pickhour"
+          }
+        },
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pickhour"

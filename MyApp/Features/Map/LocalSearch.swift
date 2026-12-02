@@ -21,6 +21,31 @@ final class LocalSearch {
         completer.queryFragment = query
     }
 
+    /// Biases autocomplete results toward the visible map region.
+    func setRegion(_ region: MKCoordinateRegion) {
+        completer.region = region
+    }
+
+    /// Resolves a free-text query when the user presses Return without tapping
+    /// a suggestion row.
+    func resolveQuery(_ text: String) async -> CLLocationCoordinate2D? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let first = results.first, let coord = await resolve(first) {
+            return coord
+        }
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = trimmed
+        request.region = completer.region
+        do {
+            let response = try await MKLocalSearch(request: request).start()
+            return response.mapItems.first?.placemark.coordinate
+        } catch {
+            Log.geo.error("local query search failed: \(ErrorSummary.describe(error), privacy: .public)")
+            return nil
+        }
+    }
+
     private let completer = MKLocalSearchCompleter()
     private let delegate = Delegate()
 

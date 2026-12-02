@@ -259,7 +259,7 @@ final class MacScreenshotTests: XCTestCase {
             XCTFail("[paywall] the button did not open the paywall sheet")
         }
         let price = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "29")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", "14")).firstMatch
         if !price.waitForExistence(timeout: 5) {
             XCTFail("[paywall] no fixture price on the paywall")
         }

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// S1 · Best Now — the screen the app opens on (iPhone).
 struct BestNowScreen: View {
@@ -37,7 +40,9 @@ struct BestNowScreen: View {
                 SpotDetailView(spotID: link.spotID, focusHour: link.hour)
             }
             .sheet(isPresented: $showCityPicker, onDismiss: { app.presentDeferredPaywall() }) {
-                NavigationStack { CityPickerList(showsGetaways: true) { showCityPicker = false } }
+                NavigationStack {
+                    CityPickerList(showsGetaways: true, showsCloseButton: true) { showCityPicker = false }
+                }
             }
             .getawaysSheet()
         }
@@ -115,7 +120,9 @@ struct BestNowRows: View {
             weatherSection
         case .needsPlace:
             Section {
-                ChoosePlaceRows(showCityPicker: $showCityPicker)
+                ChoosePlaceRows(showCityPicker: $showCityPicker) {
+                    Task { await model.load(app: app) }
+                }
             }
         case .dark where model.decision != nil:
             // After sunset: no "It's dark out" dead end when a later window
@@ -494,7 +501,12 @@ struct BestNowUnavailable: View {
         switch model.phase {
         case .empty: showCityPicker = true
         case .filteredOut: app.setFilters(SpotFilters())
-        case .dark: app.select(when: BestNowModel.nextMorning())
+        case .dark:
+            var calendar = Calendar.current
+            if case .city = app.place, let tz = model.items.first?.timeZone {
+                calendar.timeZone = tz
+            }
+            app.select(when: BestNowModel.nextMorning(calendar: calendar))
         case .failed, .noScores: Task { await model.load(app: app) }
         default: break
         }
@@ -504,7 +516,9 @@ struct BestNowUnavailable: View {
 /// First run / location denied: two plain choices, no modal (UI_SPEC S1).
 struct ChoosePlaceRows: View {
     @Binding var showCityPicker: Bool
+    var onUseLocation: () -> Void = {}
     @Environment(AppState.self) private var app
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -515,16 +529,29 @@ struct ChoosePlaceRows: View {
                  : "Use your location while the app is open, or pick a city.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if !app.location.isDenied {
+            if app.location.isDenied {
+                Button {
+                    openLocationSettings()
+                } label: {
+                    Text("Open Settings")
+                        .foregroundStyle(Color.onBrand)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            } else {
                 Button {
                     Task {
                         _ = await app.location.requestAuthorization()
                         if app.location.isAuthorized {
                             app.setPlace(.currentLocation)
+                            onUseLocation()
                         }
                     }
                 } label: {
-                    Text("Use My Location").frame(maxWidth: .infinity)
+                    Text("Use My Location")
+                        .foregroundStyle(Color.onBrand)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -538,6 +565,16 @@ struct ChoosePlaceRows: View {
             .controlSize(.large)
         }
         .padding(.vertical, 8)
+    }
+
+    private func openLocationSettings() {
+        #if os(iOS)
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        #else
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
+            openURL(url)
+        }
+        #endif
     }
 }
 

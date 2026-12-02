@@ -10,7 +10,7 @@ import json
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LANGS = ("nl", "de", "es")
+LANGS = ("nl", "de", "es", "fr", "it")
 KEYS = [
     "Choose a City", "Choose a City…", "Choose a Time…", "Continue",
     "Delete My Data", "Filters", "Is this spot still here?", "Map",
@@ -18,7 +18,7 @@ KEYS = [
     "Where's Nice This Weekend?", "Why %lld?",
 ]
 # Drawn by UIKit (the iPad tab bar's overflow button), not in the catalog.
-SYSTEM = {"More": {"nl": "Meer", "de": "Mehr", "es": "Más"}}
+SYSTEM = {"More": {"nl": "Meer", "de": "Mehr", "es": "Más", "fr": "Plus", "it": "Altro"}}
 
 
 def swift(s):

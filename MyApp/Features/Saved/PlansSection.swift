@@ -51,8 +51,12 @@ struct PlansSection: View {
         Button {
             app.planSheet = .own(planID: plan.planID)
         } label: {
-            PicnicPlanRow(plan: plan, status: plan.serverStatus ?? status.statuses[plan.planID])
-                .contentShape(Rectangle())
+            PicnicPlanRow(
+                plan: plan,
+                status: plan.serverStatus ?? status.statuses[plan.planID],
+                currentScore: plan.serverScore ?? status.scores[plan.planID]
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu { actions(plan) }
@@ -120,10 +124,14 @@ private struct PicnicPlanSupport: ViewModifier {
             }
             #if os(iOS)
             .sheet(item: $calendarWindow) { window in
+                let matched = plans.first {
+                    $0.spotID == window.spotID && abs($0.start.timeIntervalSince(window.start)) < 60
+                }
                 CalendarEventSheet(
                     title: String(localized: "Picnic at \(window.spotName)"),
                     start: window.start, end: window.end, timeZone: window.timeZone,
-                    url: PicnicPlans.link(for: window)) { calendarWindow = nil }
+                    url: matched.map { PicnicPlans.link(for: $0) } ?? PicnicPlans.link(for: window)
+                ) { calendarWindow = nil }
                     .ignoresSafeArea()
             }
             #endif
@@ -144,10 +152,13 @@ extension View {
     }
 }
 
-/// "Saturday · 2 PM–5 PM" / "Vondelpark" / status line + planned score.
+/// "Saturday · 2 PM–5 PM" / "Vondelpark" / status line + current score.
 struct PicnicPlanRow: View {
     let plan: PicnicPlan
     let status: PlanStatus?
+    var currentScore: Int? = nil
+
+    private var displayedScore: Int { currentScore ?? plan.scoreAtSave }
 
     var body: some View {
         let window = plan.window
@@ -170,7 +181,7 @@ struct PicnicPlanRow: View {
             }
             Spacer(minLength: 8)
             if !ended {
-                ScoreBadge(score: plan.scoreAtSave, diameter: 36)
+                ScoreBadge(score: displayedScore, diameter: 36)
             }
         }
         .opacity(ended ? 0.6 : 1)
@@ -185,7 +196,7 @@ struct PicnicPlanRow: View {
             parts.append(text)
         }
         if plan.isSynced, !ended { parts.append(String(localized: "Forecast alerts on")) }
-        if !ended { parts.append(String(localized: "planned score \(plan.scoreAtSave)")) }
+        if !ended { parts.append(String(localized: "score \(displayedScore)")) }
         return parts.joined(separator: ", ")
     }
 }

@@ -19,6 +19,14 @@ enum PlanStatus: String, Codable, Sendable {
     /// Points the window's mean must drop (vs. when saved) to count as worse.
     static let worseDrop = 15
 
+    /// Rounded mean score across [start, end), or nil when no hours match.
+    static func meanScore(hours: [ScoredHour], start: Date, end: Date) -> Int? {
+        let window = hours.filter { $0.tsHour.timeIntervalSince(start) > -60 && $0.tsHour < end }
+        guard !window.isEmpty else { return nil }
+        let mean = Double(window.map(\.score).reduce(0, +)) / Double(window.count)
+        return Int(mean.rounded())
+    }
+
     /// nil when no hour of [start, end) is in `hours` (no data yet / past).
     static func classify(hours: [ScoredHour], start: Date, end: Date, scoreAtSave: Int) -> PlanStatus? {
         let window = hours.filter { $0.tsHour.timeIntervalSince(start) > -60 && $0.tsHour < end }
@@ -114,6 +122,7 @@ struct PlanSnapshot: Codable, Equatable, Sendable {
     /// The server's evaluation when forecast alerts are on for the plan (C2);
     /// nil otherwise and in data saved by older builds (decodes as nil).
     var serverStatus: PlanStatus? = nil
+    var serverScore: Int? = nil
 
     var timeZone: TimeZone { TimeZone(identifier: tz) ?? .current }
 }

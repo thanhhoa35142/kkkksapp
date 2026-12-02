@@ -19,7 +19,7 @@ concurrency:
 # `build-for-testing` still compiles the UI test target, so it can't rot.
 #   ios           ~6 min   app + widget + UI test target, iOS Simulator
 #   macos         ~5 min   native Mac app + UI test target
-#   translations  ~3 min   every string translated (nl, de, es) + color contrast
+#   translations  ~3 min   every string translated (nl, de, es, fr, it) + color contrast
 
 jobs:
   ios:
@@ -77,12 +77,12 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           xcodebuild -version
 
-      - name: Check translations (nl, de, es)
+      - name: Check translations (nl, de, es, fr, it)
         run: |
           xcodebuild -exportLocalizations \
             -project MyApp.xcodeproj \
             -localizationPath build/loc \
-            -exportLanguage nl -exportLanguage de -exportLanguage es \
+            -exportLanguage nl -exportLanguage de -exportLanguage es -exportLanguage fr -exportLanguage it \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           python3 scripts/check-translations.py build/loc
 

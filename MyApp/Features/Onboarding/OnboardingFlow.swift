@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// S0 · Onboarding — Apple-style Welcome, not a carousel: pushed steps
 /// (Welcome → Where → Good-day tips), no paywall. The only notification
@@ -26,7 +29,7 @@ struct OnboardingFlow: View {
                         PlaceStep(onCity: { path.append(.city) },
                                   onDone: { placeChosen("location") })
                     case .city:
-                        CityPickerList { placeChosen("city") }
+                        CityPickerList(onSkip: { finish(place: "skipped") }) { placeChosen("city") }
                     case .goodDay:
                         GoodDayStep { finish(place: placeKind) }
                     }
@@ -74,7 +77,9 @@ private struct WelcomeStep: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 Button(action: onContinue) {
-                    Text("Continue").frame(maxWidth: .infinity)
+                    Text("Continue")
+                        .foregroundStyle(Color.onBrand)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -180,6 +185,7 @@ private struct PlaceStep: View {
     var onDone: () -> Void
 
     @Environment(AppState.self) private var app
+    @Environment(\.openURL) private var openURL
     @State private var asking = false
 
     var body: some View {
@@ -187,7 +193,9 @@ private struct PlaceStep: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Where do you picnic?")
                     .font(.largeTitle.bold())
-                Text("We use your location only while the app is open, and never store it.")
+                Text(app.location.isDenied
+                     ? "Location is off for Pickhour. Choose a city, or turn it on in Settings."
+                     : "We use your location only while the app is open, and never store it.")
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: 520, alignment: .leading)
@@ -197,23 +205,36 @@ private struct PlaceStep: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                Button {
-                    Task {
-                        asking = true
-                        _ = await app.location.requestAuthorization()
-                        asking = false
-                        if app.location.isAuthorized {
-                            app.setPlace(.currentLocation)
-                            onDone()
-                        } else {
-                            onCity()
-                        }
+                if app.location.isDenied {
+                    Button {
+                        openLocationSettings()
+                    } label: {
+                        Text("Open Settings")
+                            .foregroundStyle(Color.onBrand)
+                            .frame(maxWidth: .infinity)
                     }
-                } label: {
-                    Text("Use My Location").frame(maxWidth: .infinity)
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button {
+                        Task {
+                            asking = true
+                            _ = await app.location.requestAuthorization()
+                            asking = false
+                            if app.location.isAuthorized {
+                                app.setPlace(.currentLocation)
+                                onDone()
+                            } else {
+                                onCity()
+                            }
+                        }
+                    } label: {
+                        Text("Use My Location")
+                            .foregroundStyle(Color.onBrand)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(asking)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(asking || app.location.isDenied)
 
                 Button(action: onCity) {
                     Text("Choose a City").frame(maxWidth: .infinity)
@@ -223,9 +244,20 @@ private struct PlaceStep: View {
             .controlSize(.large)
             .frame(maxWidth: 520)
             .padding(.horizontal, 24)
-            .padding(.bottom, 12)
+            .padding(.vertical, 12)
+            .background(.bar)
         }
         .inlineTitle()
+    }
+
+    private func openLocationSettings() {
+        #if os(iOS)
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        #else
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
+            openURL(url)
+        }
+        #endif
     }
 }
 
@@ -255,7 +287,9 @@ private struct GoodDayStep: View {
                 Button {
                     answer { await app.nudge.turnOn() }
                 } label: {
-                    Text("Turn On").frame(maxWidth: .infinity)
+                    Text("Turn On")
+                        .foregroundStyle(Color.onBrand)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
 
@@ -275,7 +309,8 @@ private struct GoodDayStep: View {
             .disabled(working)
             .frame(maxWidth: 520)
             .padding(.horizontal, 24)
-            .padding(.bottom, 12)
+            .padding(.vertical, 12)
+            .background(.bar)
         }
         .inlineTitle()
     }

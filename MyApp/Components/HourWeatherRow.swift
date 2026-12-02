@@ -10,19 +10,21 @@ struct HourWeatherRow: View {
     let feelsLikeC: Double?
     let precipProb: Int?
     let windKmh: Double?
+    let uv: Double?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(tempC: Double?, feelsLikeC: Double?, precipProb: Int?, windKmh: Double?) {
+    init(tempC: Double?, feelsLikeC: Double?, precipProb: Int?, windKmh: Double?, uv: Double? = nil) {
         self.tempC = tempC
         self.feelsLikeC = feelsLikeC
         self.precipProb = precipProb
         self.windKmh = windKmh
+        self.uv = uv
     }
 
     init(weather: ForecastPoint.Weather) {
         self.init(tempC: weather.tempC, feelsLikeC: weather.feelsLikeC,
-                  precipProb: weather.precipProb, windKmh: weather.windKmh)
+                  precipProb: weather.precipProb, windKmh: weather.windKmh, uv: weather.uv)
     }
 
     init(point: NearbyWeatherPoint) {
@@ -49,6 +51,9 @@ struct HourWeatherRow: View {
         }
         if let windKmh {
             result.append(Item(label: String(localized: "Wind"), value: Format.wind(kmh: windKmh)))
+        }
+        if let uv, uv >= 1 {
+            result.append(Item(label: String(localized: "UV"), value: "\(Int(uv.rounded()))"))
         }
         return result
     }
@@ -85,5 +90,5 @@ struct HourWeatherRow: View {
 
 extension ForecastPoint.Weather {
     /// Something to show in the weather row.
-    var hasValues: Bool { tempC != nil || precipProb != nil || windKmh != nil }
+    var hasValues: Bool { tempC != nil || precipProb != nil || windKmh != nil || (uv ?? 0) >= 1 }
 }

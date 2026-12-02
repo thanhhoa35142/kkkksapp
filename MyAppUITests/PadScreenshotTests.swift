@@ -168,7 +168,7 @@ final class PadScreenshotTests: XCTestCase {
             more.tap()
             // The price sits inside the row's button, so match any element.
             let price = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS %@", "29")).firstMatch
+                .matching(NSPredicate(format: "label CONTAINS %@", "14")).firstMatch
             if !price.waitForExistence(timeout: 5) {
                 XCTFail("[paywall] no fixture price on the paywall")
             }
