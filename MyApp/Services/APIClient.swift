@@ -271,6 +271,9 @@ actor APIClient {
 /// groups: devices, reports, entitlement, plans). Public GETs never carry one.
 enum AppAssertionRoutes {
     static func covers(_ method: APIClient.HTTPMethod, _ path: String) -> Bool {
+        if method == .put {
+            return path.hasPrefix("/v1/plan-follows/") && path.hasSuffix("/response")
+        }
         guard method == .post else { return false }
         switch path {
         case "/v1/devices", "/v1/scores/feedback", "/v1/entitlement/link", "/v1/plans":

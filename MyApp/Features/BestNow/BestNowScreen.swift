@@ -67,6 +67,9 @@ struct BestNowRows: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
+        if model.phase != .needsPlace {
+            ActivityModeSection()
+        }
         phaseSections
     }
 

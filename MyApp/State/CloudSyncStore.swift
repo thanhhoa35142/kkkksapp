@@ -23,7 +23,7 @@ struct CloudFavorite: Codable, Equatable {
     var updatedAt: Date
 
     /// Fields whose change means the user edited/reordered this favorite.
-    struct Digest: Equatable {
+    struct Digest: Codable, Equatable {
         let spotID: UUID
         let name: String
         let sortIndex: Int
@@ -48,16 +48,46 @@ struct CloudPlan: Codable, Equatable {
     var createdAt: Date
     var updatedAt: Date
 
-    struct Digest: Equatable {
+    struct Digest: Codable, Equatable {
         let planID: UUID
         let spotID: UUID
         let start: Date
         let end: Date
         let scoreAtSave: Int
+
+        init(planID: UUID, spotID: UUID, start: Date, end: Date, scoreAtSave: Int) {
+            self.planID = planID
+            self.spotID = spotID
+            self.start = CloudSyncRules.whole(start)
+            self.end = CloudSyncRules.whole(end)
+            self.scoreAtSave = scoreAtSave
+        }
     }
 
     var digest: Digest {
         Digest(planID: planID, spotID: spotID, start: start, end: end, scoreAtSave: scoreAtSave)
+    }
+
+    /// The same spot and window: one picnic, however many ids it got (saved on
+    /// two devices, or a server plan re-imported under a new id).
+    struct DuplicateKey: Hashable {
+        let spotID: UUID
+        let start: Int
+        let end: Int
+
+        init(spotID: UUID, start: Date, end: Date) {
+            self.spotID = spotID
+            self.start = Int(CloudSyncRules.whole(start).timeIntervalSince1970)
+            self.end = Int(CloudSyncRules.whole(end).timeIntervalSince1970)
+        }
+    }
+
+    var duplicateKey: DuplicateKey { DuplicateKey(spotID: spotID, start: start, end: end) }
+
+    /// Deterministic on every device: the older copy, then the lower id.
+    func wins(over other: CloudPlan) -> Bool {
+        if createdAt != other.createdAt { return createdAt < other.createdAt }
+        return planID.uuidString < other.planID.uuidString
     }
 }
 
@@ -71,6 +101,14 @@ struct CloudPlansPayload: Codable, Equatable {
 enum CloudSyncRules {
     static let tombstoneMaxAge: TimeInterval = 30 * 86_400
     static let endedPlanRetention: TimeInterval = 7 * 86_400
+
+    /// Payload dates go through ISO 8601 without fractional seconds, so local
+    /// dates are cut to whole seconds before they are compared with remote ones
+    /// (otherwise every sync sees a "change" and every device picks a
+    /// different winner).
+    static func whole(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
 
     static func mergeFavorites(
         local: CloudFavoritesPayload,
@@ -145,13 +183,29 @@ enum CloudSyncRules {
             }
         }
 
-        var live: [CloudPlan] = []
+        var alive: [CloudPlan] = []
         for (id, item) in byID {
             if let delAt = deleted[id], delAt >= item.updatedAt {
                 continue
             }
             deleted[id] = nil
-            live.append(item)
+            alive.append(item)
+        }
+
+        // One picnic saved under several ids: every device keeps the same
+        // winner and tombstones the other copies, so they converge on one id.
+        var winners: [CloudPlan.DuplicateKey: CloudPlan] = [:]
+        for item in alive {
+            if let current = winners[item.duplicateKey], !item.wins(over: current) { continue }
+            winners[item.duplicateKey] = item
+        }
+        var live: [CloudPlan] = []
+        for item in alive {
+            if winners[item.duplicateKey]?.planID == item.planID {
+                live.append(item)
+            } else {
+                deleted[item.planID] = max(deleted[item.planID] ?? .distantPast, item.updatedAt)
+            }
         }
         live.sort {
             if $0.start != $1.start { return $0.start < $1.start }
@@ -181,14 +235,21 @@ final class CloudSyncStore {
         var favoriteDeleted: [UUID: Date] = [:]
         var planUpdatedAt: [UUID: Date] = [:]
         var planDeleted: [UUID: Date] = [:]
+        /// What local SwiftData looked like after the last sync. Persisted (not
+        /// in memory only) so a delete made after a relaunch, or while sync is
+        /// paused, is still seen and tombstoned. nil until the first sync.
+        var favoriteDigests: [UUID: CloudFavorite.Digest]?
+        var planDigests: [UUID: CloudPlan.Digest]?
     }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let kvs: NSUbiquitousKeyValueStore
     @ObservationIgnored private var meta: LocalMeta
-    @ObservationIgnored private var lastFavoriteDigests: [UUID: CloudFavorite.Digest]?
-    @ObservationIgnored private var lastPlanDigests: [UUID: CloudPlan.Digest]?
     @ObservationIgnored private var isApplyingRemote = false
+    /// Called with the server id of a plan that a remote change removed here,
+    /// so its server plan (forecast alerts, share link) is canceled too —
+    /// otherwise plan sync re-imports it and the delete undoes itself.
+    @ObservationIgnored var onPlanRemoved: (@MainActor (UUID) -> Void)?
 
     init(
         defaults: UserDefaults = .standard,
@@ -210,7 +271,9 @@ final class CloudSyncStore {
     }
 
     /// Reconciles local SwiftData favorites & plans with iCloud KVS.
-    /// No-op on Free, when disabled in Settings, or in UI test fixtures.
+    /// On Free or when disabled in Settings it only records local edits and
+    /// deletes (once a first sync happened), so they win when sync resumes.
+    /// No-op in UI test fixtures.
     func sync(
         favorites: [FavoriteSpot],
         plans: [PicnicPlan],
@@ -219,7 +282,14 @@ final class CloudSyncStore {
         pullFirst: Bool = false,
         now: Date = .now
     ) {
-        guard isPlus, isEnabled, !UITestFixtures.isActive, !isApplyingRemote else { return }
+        guard !UITestFixtures.isActive, !isApplyingRemote else { return }
+        guard isPlus, isEnabled else {
+            if meta.favoriteDigests != nil || meta.planDigests != nil {
+                recordLocalChanges(favorites: favorites, plans: plans, now: now)
+                saveMeta()
+            }
+            return
+        }
 
         if pullFirst {
             _ = kvs.synchronize()
@@ -241,8 +311,8 @@ final class CloudSyncStore {
                     latitude: fav.latitude,
                     longitude: fav.longitude,
                     sortIndex: fav.sortIndex,
-                    addedAt: fav.addedAt,
-                    updatedAt: meta.favoriteUpdatedAt[fav.spotID] ?? fav.addedAt
+                    addedAt: CloudSyncRules.whole(fav.addedAt),
+                    updatedAt: CloudSyncRules.whole(meta.favoriteUpdatedAt[fav.spotID] ?? fav.addedAt)
                 )
             },
             deleted: meta.favoriteDeleted
@@ -258,11 +328,11 @@ final class CloudSyncStore {
                     spotID: plan.spotID,
                     spotName: plan.spotName,
                     tz: plan.tz,
-                    start: plan.start,
-                    end: plan.end,
+                    start: CloudSyncRules.whole(plan.start),
+                    end: CloudSyncRules.whole(plan.end),
                     scoreAtSave: plan.scoreAtSave,
-                    createdAt: plan.createdAt,
-                    updatedAt: meta.planUpdatedAt[plan.planID] ?? plan.createdAt
+                    createdAt: CloudSyncRules.whole(plan.createdAt),
+                    updatedAt: CloudSyncRules.whole(meta.planUpdatedAt[plan.planID] ?? plan.createdAt)
                 )
             },
             deleted: meta.planDeleted
@@ -279,13 +349,13 @@ final class CloudSyncStore {
 
         // 4. Persist updated metadata & push to iCloud only when changed.
         meta.favoriteDeleted = mergedFavs.deleted
-        meta.favoriteUpdatedAt = Dictionary(uniqueKeysWithValues: mergedFavs.items.map { ($0.spotID, $0.updatedAt) })
+        meta.favoriteUpdatedAt = Self.keyed(mergedFavs.items.map { ($0.spotID, $0.updatedAt) })
         meta.planDeleted = mergedPlans.deleted
-        meta.planUpdatedAt = Dictionary(uniqueKeysWithValues: mergedPlans.items.map { ($0.planID, $0.updatedAt) })
+        meta.planUpdatedAt = Self.keyed(mergedPlans.items.map { ($0.planID, $0.updatedAt) })
+        // After apply, local SwiftData holds exactly the merged items.
+        meta.favoriteDigests = Self.keyed(mergedFavs.items.map { ($0.spotID, $0.digest) })
+        meta.planDigests = Self.keyed(mergedPlans.items.map { ($0.planID, $0.digest) })
         saveMeta()
-
-        lastFavoriteDigests = Dictionary(uniqueKeysWithValues: mergedFavs.items.map { ($0.spotID, $0.digest) })
-        lastPlanDigests = Dictionary(uniqueKeysWithValues: mergedPlans.items.map { ($0.planID, $0.digest) })
 
         var pushed = false
         if mergedFavs != remoteFavs {
@@ -302,27 +372,38 @@ final class CloudSyncStore {
         lastSyncedAt = now
     }
 
-    /// Clears local sync state (and iCloud payloads when requested by Delete My Data).
-    func reset(clearCloud: Bool) {
-        meta = LocalMeta()
-        lastFavoriteDigests = nil
-        lastPlanDigests = nil
-        lastSyncedAt = nil
-        defaults.removeObject(forKey: Self.metaKey)
+    /// Clears local sync state. With `clearCloud` (Delete My Data) every
+    /// item in iCloud is replaced by a tombstone: removing the keys alone
+    /// would let the user's other devices upload everything again.
+    func reset(clearCloud: Bool, now: Date = .now) {
         if clearCloud && !UITestFixtures.isActive {
-            kvs.removeObject(forKey: Self.favoritesKey)
-            kvs.removeObject(forKey: Self.plansKey)
+            _ = kvs.synchronize()
+            let stamp = CloudSyncRules.whole(now)
+            let favs = readPayload(CloudFavoritesPayload.self, forKey: Self.favoritesKey)
+            var favDeleted = favs?.deleted ?? [:]
+            for item in favs?.items ?? [] { favDeleted[item.spotID] = max(stamp, item.updatedAt) }
+            for id in meta.favoriteUpdatedAt.keys { favDeleted[id] = max(stamp, favDeleted[id] ?? stamp) }
+            writePayload(CloudFavoritesPayload(items: [], deleted: favDeleted), forKey: Self.favoritesKey)
+
+            let plans = readPayload(CloudPlansPayload.self, forKey: Self.plansKey)
+            var planDeleted = plans?.deleted ?? [:]
+            for item in plans?.items ?? [] { planDeleted[item.planID] = max(stamp, item.updatedAt) }
+            for id in meta.planUpdatedAt.keys { planDeleted[id] = max(stamp, planDeleted[id] ?? stamp) }
+            writePayload(CloudPlansPayload(items: [], deleted: planDeleted), forKey: Self.plansKey)
             _ = kvs.synchronize()
         }
+        meta = LocalMeta()
+        lastSyncedAt = nil
+        defaults.removeObject(forKey: Self.metaKey)
     }
 
     // MARK: - Local change tracking
 
     private func recordLocalChanges(favorites: [FavoriteSpot], plans: [PicnicPlan], now: Date) {
-        let currentFavs = Dictionary(uniqueKeysWithValues: favorites.filter { !$0.isDeleted }.map { fav in
+        let currentFavs = Self.keyed(favorites.filter { !$0.isDeleted }.map { fav in
             (fav.spotID, CloudFavorite.Digest(spotID: fav.spotID, name: fav.name, sortIndex: fav.sortIndex))
         })
-        if let previous = lastFavoriteDigests {
+        if let previous = meta.favoriteDigests {
             for id in previous.keys where currentFavs[id] == nil {
                 meta.favoriteDeleted[id] = now
                 meta.favoriteUpdatedAt[id] = nil
@@ -332,13 +413,13 @@ final class CloudSyncStore {
                 meta.favoriteDeleted[id] = nil
             }
         }
-        lastFavoriteDigests = currentFavs
+        meta.favoriteDigests = currentFavs
 
-        let currentPlans = Dictionary(uniqueKeysWithValues: plans.filter { !$0.isDeleted }.map { plan in
+        let currentPlans = Self.keyed(plans.filter { !$0.isDeleted }.map { plan in
             (plan.planID, CloudPlan.Digest(planID: plan.planID, spotID: plan.spotID,
                                            start: plan.start, end: plan.end, scoreAtSave: plan.scoreAtSave))
         })
-        if let previous = lastPlanDigests {
+        if let previous = meta.planDigests {
             for id in previous.keys where currentPlans[id] == nil {
                 meta.planDeleted[id] = now
                 meta.planUpdatedAt[id] = nil
@@ -348,13 +429,19 @@ final class CloudSyncStore {
                 meta.planDeleted[id] = nil
             }
         }
-        lastPlanDigests = currentPlans
+        meta.planDigests = currentPlans
+    }
+
+    /// Like `Dictionary(uniqueKeysWithValues:)` but never traps: SwiftData
+    /// can briefly hand back two rows with the same id (an unsaved insert).
+    private static func keyed<Key: Hashable, Value>(_ pairs: [(Key, Value)]) -> [Key: Value] {
+        Dictionary(pairs, uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: - Apply merged results to SwiftData
 
     private func applyFavorites(_ merged: CloudFavoritesPayload, local: [FavoriteSpot], context: ModelContext) {
-        let localByID = Dictionary(uniqueKeysWithValues: local.filter { !$0.isDeleted }.map { ($0.spotID, $0) })
+        let localByID = Self.keyed(local.filter { !$0.isDeleted }.map { ($0.spotID, $0) })
         let liveIDs = Set(merged.items.map(\.spotID))
 
         for (id, existing) in localByID where !liveIDs.contains(id) {
@@ -376,24 +463,37 @@ final class CloudSyncStore {
     }
 
     private func applyPlans(_ merged: CloudPlansPayload, local: [PicnicPlan], context: ModelContext) {
-        let localByID = Dictionary(uniqueKeysWithValues: local.filter { !$0.isDeleted }.map { ($0.planID, $0) })
-        let liveIDs = Set(merged.items.map(\.planID))
-
-        for (id, existing) in localByID where !liveIDs.contains(id) {
-            context.delete(existing)
-        }
+        let localByID = Self.keyed(local.filter { !$0.isDeleted }.map { ($0.planID, $0) })
+        // The merge already collapsed duplicates (same spot and window), so
+        // local ends up holding exactly `merged.items`.
+        var keptByKey: [CloudPlan.DuplicateKey: PicnicPlan] = [:]
         for item in merged.items {
             if let existing = localByID[item.planID] {
                 if existing.spotName != item.spotName { existing.spotName = item.spotName }
                 if existing.tz != item.tz { existing.tz = item.tz }
-                if existing.start != item.start { existing.start = item.start }
-                if existing.end != item.end { existing.end = item.end }
+                if CloudSyncRules.whole(existing.start) != item.start { existing.start = item.start }
+                if CloudSyncRules.whole(existing.end) != item.end { existing.end = item.end }
                 if existing.scoreAtSave != item.scoreAtSave { existing.scoreAtSave = item.scoreAtSave }
-            } else if !local.contains(where: {
-                !$0.isDeleted && $0.spotID == item.spotID && abs($0.start.timeIntervalSince(item.start)) < 60
-            }) {
-                context.insert(PicnicPlan(cloud: item))
+                keptByKey[item.duplicateKey] = existing
+            } else {
+                let inserted = PicnicPlan(cloud: item)
+                context.insert(inserted)
+                keptByKey[item.duplicateKey] = inserted
             }
+        }
+
+        let liveIDs = Set(merged.items.map(\.planID))
+        for (id, existing) in localByID where !liveIDs.contains(id) {
+            if let serverID = existing.serverID {
+                let key = CloudPlan.DuplicateKey(spotID: existing.spotID, start: existing.start, end: existing.end)
+                if let winner = keptByKey[key], winner.serverID == nil {
+                    // A duplicate of a kept plan: the alerts move over to it.
+                    winner.adoptServerState(from: existing)
+                } else {
+                    onPlanRemoved?(serverID)
+                }
+            }
+            context.delete(existing)
         }
     }
 
@@ -416,5 +516,24 @@ final class CloudSyncStore {
     private func saveMeta() {
         guard let data = try? JSONEncoder().encode(meta) else { return }
         defaults.set(data, forKey: Self.metaKey)
+    }
+}
+
+private extension PicnicPlan {
+    /// Takes over another copy's server plan (alerts and share link).
+    func adoptServerState(from other: PicnicPlan) {
+        serverID = other.serverID
+        shareToken = other.shareToken
+        serverState = other.serverState
+        serverScore = other.serverScore
+        serverCapReason = other.serverCapReason
+        altType = other.altType
+        altStart = other.altStart
+        altEnd = other.altEnd
+        altSpotID = other.altSpotID
+        altSpotName = other.altSpotName
+        altSpotKind = other.altSpotKind
+        altScore = other.altScore
+        alertOpenedAt = other.alertOpenedAt
     }
 }

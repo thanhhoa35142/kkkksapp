@@ -133,7 +133,7 @@ final class PicnicPlan {
 enum PicnicPlans {
     /// Where a plan was made — the only analytics prop (no spot, no time).
     enum Source: String {
-        case decision, week, chart
+        case decision, week, chart, widget
     }
 
     /// Adds a plan unless the same spot already has one starting at the

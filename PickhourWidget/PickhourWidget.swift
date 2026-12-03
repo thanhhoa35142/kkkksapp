@@ -137,6 +137,8 @@ struct BestNowProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: BestNowWidgetIntent, in context: Context) async -> Timeline<BestNowEntry> {
+        WidgetBridge.noteConfiguration(kind: WidgetBridge.bestNowKind, family: context.family.analyticsName,
+                                       place: (configuration.place?.selection ?? .current).analyticsName)
         let now = Date.now
         let entries = await load(configuration: configuration, now: now)
         let calendar = Calendar.current
@@ -192,8 +194,58 @@ struct BestNowProvider: AppIntentTimelineProvider {
             }
             return await loadArea(snapshot: snapshot, includePlan: false, started: started, now: now)
 
+        case .saved:
+            let label = String(localized: "Saved Spots")
+            guard isPlus else {
+                return [BestNowEntry(date: now, placeName: label, hour: now, isNextMorning: false,
+                                     state: .plusRequired, usesMetric: snapshot.usesMetric)]
+            }
+            return await loadSaved(snapshot: snapshot, title: label, now: now)
+
         case .current:
             return await loadArea(snapshot: snapshot, includePlan: true, started: started, now: now)
+        }
+    }
+
+    /// Saved Spots: the saved places ranked by their score each hour, and the
+    /// best window among them — "which of my places, and when".
+    private func loadSaved(snapshot: WidgetBridge.Snapshot, title: String, now: Date) async -> [BestNowEntry] {
+        let saved = Array(WidgetBridge.loadFavorites().prefix(12))
+        guard !saved.isEmpty else {
+            return [BestNowEntry(date: now, placeName: title, hour: now, isNextMorning: false,
+                                 state: .empty, usesMetric: snapshot.usesMetric)]
+        }
+        let calendar = Calendar.current
+        let thisHour = calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        do {
+            let series = try await WidgetAPI.hours(snapshot, ids: saved.map(\.id), from: thisHour, hours: 24)
+            let candidates = saved.compactMap { spot -> DecisionCandidate? in
+                guard let hours = series[spot.id], !hours.isEmpty else { return nil }
+                return DecisionCandidate(spotID: spot.id, spotName: spot.name, timeZone: spot.timeZone, hours: hours)
+            }
+            guard !candidates.isEmpty else {
+                return [BestNowEntry(date: now, placeName: title, hour: now, isNextMorning: false,
+                                     state: .empty, usesMetric: snapshot.usesMetric)]
+            }
+            var entries: [BestNowEntry] = []
+            for index in 0..<Self.entryHours {
+                let hour = thisHour.addingTimeInterval(TimeInterval(index) * 3600)
+                let spots = saved.map { spot in
+                    WidgetSpot(id: spot.id, name: spot.name,
+                               score: series[spot.id]?.first { abs($0.tsHour.timeIntervalSince(hour)) < 60 }?.score,
+                               distanceM: nil)
+                }.sorted { ($0.score ?? -1) > ($1.score ?? -1) }
+                let decision = DecisionPlanner.decide(candidates, from: hour)
+                entries.append(BestNowEntry(
+                    date: index == 0 ? now : hour, placeName: title, hour: hour, isNextMorning: false,
+                    state: .spots(spots), usesMetric: snapshot.usesMetric,
+                    decision: decision.map { WidgetWindow($0.window) },
+                    decisionStartsNow: decision?.startsAtSelectedHour ?? false))
+            }
+            return entries
+        } catch {
+            return [BestNowEntry(date: now, placeName: title, hour: now, isNextMorning: false,
+                                 state: .failed, usesMetric: snapshot.usesMetric)]
         }
     }
 

@@ -9,8 +9,20 @@ import WidgetKit
 struct WidgetPlaceEntity: AppEntity, Hashable {
     enum Selection: Equatable, Sendable {
         case current
+        /// All saved spots: which one is best (Plus).
+        case saved
         case spot(UUID)
         case city(String)
+
+        /// Analytics name of the place type, never the place itself.
+        var analyticsName: String {
+            switch self {
+            case .current: "current"
+            case .saved: "saved"
+            case .spot: "spot"
+            case .city: "city"
+            }
+        }
     }
 
     let id: String
@@ -31,6 +43,7 @@ struct WidgetPlaceEntity: AppEntity, Hashable {
     }
 
     var selection: Selection {
+        if id == "saved" { return .saved }
         if id.hasPrefix("spot:"), let uuid = UUID(uuidString: String(id.dropFirst(5))) {
             return .spot(uuid)
         }
@@ -43,6 +56,11 @@ struct WidgetPlaceEntity: AppEntity, Hashable {
 
     static var current: WidgetPlaceEntity {
         WidgetPlaceEntity(id: "current", title: String(localized: "Current Place"), subtitle: nil)
+    }
+
+    static var saved: WidgetPlaceEntity {
+        WidgetPlaceEntity(id: "saved", title: String(localized: "Saved Spots"),
+                          subtitle: String(localized: "The best of your saved places"))
     }
 
     static func spot(_ saved: WidgetBridge.SavedSpotSnapshot) -> WidgetPlaceEntity {
@@ -65,7 +83,7 @@ struct WidgetPlaceEntity: AppEntity, Hashable {
 
 struct WidgetPlaceQuery: EntityStringQuery {
     func entities(for identifiers: [WidgetPlaceEntity.ID]) async throws -> [WidgetPlaceEntity] {
-        let byID = Dictionary(uniqueKeysWithValues: allEntities().map { ($0.id, $0) })
+        let byID = Dictionary(allEntities().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return identifiers.compactMap { byID[$0] }
     }
 
@@ -89,7 +107,9 @@ struct WidgetPlaceQuery: EntityStringQuery {
 
     private func allEntities() -> [WidgetPlaceEntity] {
         var result: [WidgetPlaceEntity] = [.current]
-        result.append(contentsOf: WidgetBridge.loadFavorites().map(WidgetPlaceEntity.spot))
+        let favorites = WidgetBridge.loadFavorites()
+        if favorites.count > 1 { result.append(.saved) }
+        result.append(contentsOf: favorites.map(WidgetPlaceEntity.spot))
         result.append(contentsOf: WidgetBridge.loadCities().map(WidgetPlaceEntity.city))
         return result
     }
@@ -97,7 +117,7 @@ struct WidgetPlaceQuery: EntityStringQuery {
 
 struct BestNowWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Best Now"
-    static var description = IntentDescription("Choose your current place, a saved spot, or a city.")
+    static var description = IntentDescription("Choose your current place, your saved spots, one saved spot, or a city.")
 
     @Parameter(title: "Place")
     var place: WidgetPlaceEntity?
@@ -111,7 +131,7 @@ struct BestNowWidgetIntent: WidgetConfigurationIntent {
 
 struct WeekendWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "This Weekend"
-    static var description = IntentDescription("See the best picnic window this weekend.")
+    static var description = IntentDescription("Saturday or Sunday? See which weekend day is best for a picnic.")
 
     @Parameter(title: "Place")
     var place: WidgetPlaceEntity?
@@ -120,5 +140,40 @@ struct WeekendWidgetIntent: WidgetConfigurationIntent {
 
     init(place: WidgetPlaceEntity?) {
         self.place = place
+    }
+}
+
+/// "Save" on the This Weekend widget: queues the window as a picnic plan
+/// without opening the app (iOS 17 interactive widget). The app adds it to
+/// Saved → Plans the next time it opens (`WidgetPlanSync`).
+struct SaveWeekendPlanIntent: AppIntent {
+    static var title: LocalizedStringResource = "Save Picnic Plan"
+    static var isDiscoverable = false
+
+    @Parameter(title: "Spot") var spotID: String
+    @Parameter(title: "Spot Name") var spotName: String
+    @Parameter(title: "Time Zone") var timeZone: String
+    @Parameter(title: "Start") var start: Date
+    @Parameter(title: "End") var end: Date
+    @Parameter(title: "Score") var score: Int
+
+    init() {}
+
+    init(window: WidgetWindow) {
+        spotID = window.spotID.uuidString
+        spotName = window.name
+        timeZone = window.timeZone.identifier
+        start = window.start
+        end = window.end
+        score = window.score
+    }
+
+    func perform() async throws -> some IntentResult {
+        guard let id = UUID(uuidString: spotID), end > .now else { return .result() }
+        WidgetBridge.enqueuePendingPlan(WidgetBridge.PendingPlan(
+            spotID: id, spotName: spotName, tz: timeZone, start: start, end: end, score: score))
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.weekendKind)
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.bestNowKind)
+        return .result()
     }
 }

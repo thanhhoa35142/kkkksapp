@@ -125,3 +125,62 @@ workflows:
     artifacts:
       - build/iphone-duo.zip
       - build/iphone-duo/probe.txt
+
+  # Performance on fixture data (no backend, no secrets, no signing), started
+  # by hand. MyAppUITests/PerformanceTests: cold launch, and memory / CPU /
+  # time over a browsing session run 5 times. Simulator numbers: compare
+  # runs with each other (a leak shows as memory rising every iteration),
+  # not with a device. Widgets can't be measured here (device only).
+  performance:
+    name: Performance (launch, memory, CPU)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+    scripts:
+      - name: Simulator
+        script: |
+          xcodebuild -version
+          UDID=$(xcrun simctl list devices available -j | python3 scripts/pick-simulator.py iPhone Pro \
+            || xcrun simctl list devices available -j | python3 scripts/pick-simulator.py iPhone)
+          echo "Simulator: $UDID"
+          echo "PERF_UDID=$UDID" >> "$CM_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Build for testing
+        script: |
+          xcodebuild \
+            -project MyApp.xcodeproj -scheme MyApp \
+            -destination "id=$PERF_UDID" -configuration Debug \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            PH_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
+            build-for-testing
+
+      - name: Performance tests
+        ignore_failure: true
+        script: |
+          mkdir -p build/perf
+          xcodebuild \
+            -project MyApp.xcodeproj -scheme MyApp \
+            -destination "id=$PERF_UDID" -configuration Debug \
+            -derivedDataPath build/dd \
+            -resultBundlePath build/perf.xcresult \
+            -only-testing:MyAppUITests/PerformanceTests \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test-without-building 2>&1 | tee build/perf/test.log
+          # The measured values, as printed by XCTest ("measured [Memory
+          # Peak Physical, kB] average: ..."), and as JSON.
+          grep -E "measured \[|Test Case .*(passed|failed)" build/perf/test.log > build/perf/summary.txt || true
+          cat build/perf/summary.txt
+          xcrun xcresulttool get test-results metrics --path build/perf.xcresult > build/perf/metrics.json \
+            || echo "metrics export not supported by this Xcode"
+
+      - name: Package
+        script: |
+          cd build && zip -qr perf.zip perf perf.xcresult
+
+    artifacts:
+      - build/perf.zip
+      - build/perf/summary.txt

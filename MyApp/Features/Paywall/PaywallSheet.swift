@@ -344,11 +344,16 @@ struct PaywallSheet: View {
                     notice = String(localized: "Purchase could not be verified. Try again or contact support.")
                     break
                 }
+                // Paid either way: no "why not Plus?" survey after this paywall.
+                app.paywallDidPurchase()
+                let isTrial = transaction.offerType == .introductory
                 let linked = await app.link(signedTransaction: verification.jwsRepresentation)
                 if linked {
                     await transaction.finish()
-                    app.paywallDidPurchase()
-                    app.track("plus_purchased", ["reason": .string(reason.rawValue)])
+                    app.track("plus_purchased", ["reason": .string(reason.rawValue), "trial": .bool(isTrial)])
+                    if isTrial {
+                        app.track("trial_started", ["reason": .string(reason.rawValue), "product": .string(product.id)])
+                    }
                     dismiss()
                 } else {
                     notice = String(localized: "Purchase succeeded, but Plus could not be activated right now. Tap Restore purchases once you're online.")

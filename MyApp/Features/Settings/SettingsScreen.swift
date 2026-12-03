@@ -101,7 +101,11 @@ struct SettingsScreen: View {
             if app.isPlus {
                 Toggle("iCloud Sync", isOn: Binding(
                     get: { app.cloudSync.isEnabled },
-                    set: { app.cloudSync.isEnabled = $0 }
+                    set: { enabled in
+                        guard enabled != app.cloudSync.isEnabled else { return }
+                        app.cloudSync.isEnabled = enabled
+                        app.track("cloud_sync_toggled", ["enabled": .bool(enabled)])
+                    }
                 ))
             } else {
                 Button {

@@ -45,6 +45,9 @@ enum WidgetBridge {
     private static let plansKey = "widget.plans"
     private static let favoritesKey = "widget.favorites"
     private static let citiesKey = "widget.cities"
+    private static let plannedKey = "widget.planned"
+    private static let pendingPlansKey = "widget.pendingPlans"
+    private static let configsKey = "widget.configs"
 
     static var defaults: UserDefaults? { UserDefaults(suiteName: appGroup) }
 
@@ -66,6 +69,8 @@ enum WidgetBridge {
         defaults?.removeObject(forKey: plansKey)
         defaults?.removeObject(forKey: favoritesKey)
         defaults?.removeObject(forKey: citiesKey)
+        defaults?.removeObject(forKey: plannedKey)
+        defaults?.removeObject(forKey: pendingPlansKey)
     }
 
     // MARK: Plans
@@ -133,6 +138,106 @@ enum WidgetBridge {
               let list = try? JSONDecoder().decode([CitySnapshot].self, from: data) else { return [] }
         return list
     }
+
+    // MARK: Plans saved from a widget ("Save" on This Weekend)
+
+    /// Spot and start of every upcoming plan (not only the 3 the Best Now
+    /// widget shows), so a widget can mark a window as already planned.
+    struct PlannedWindow: Codable, Equatable, Sendable {
+        var spotID: UUID
+        var start: Date
+    }
+
+    /// A plan the widget saved while the app was closed. The widget can't
+    /// write the app's SwiftData store; the app imports these when it opens.
+    struct PendingPlan: Codable, Equatable, Sendable {
+        var spotID: UUID
+        var spotName: String
+        var tz: String
+        var start: Date
+        var end: Date
+        var score: Int
+
+        var timeZone: TimeZone { TimeZone(identifier: tz) ?? .current }
+    }
+
+    @discardableResult
+    static func savePlanned(_ windows: [PlannedWindow]) -> Bool {
+        let list = windows.sorted { $0.start < $1.start }
+        guard list != loadPlanned() else { return false }
+        if list.isEmpty {
+            defaults?.removeObject(forKey: plannedKey)
+        } else if let data = try? JSONEncoder().encode(list) {
+            defaults?.set(data, forKey: plannedKey)
+        }
+        return true
+    }
+
+    static func loadPlanned() -> [PlannedWindow] {
+        guard let data = defaults?.data(forKey: plannedKey),
+              let list = try? JSONDecoder().decode([PlannedWindow].self, from: data) else { return [] }
+        return list
+    }
+
+    static func enqueuePendingPlan(_ plan: PendingPlan) {
+        var list = loadPendingPlans()
+        guard !list.contains(where: { $0.spotID == plan.spotID && abs($0.start.timeIntervalSince(plan.start)) < 60 })
+        else { return }
+        list.append(plan)
+        if let data = try? JSONEncoder().encode(list) {
+            defaults?.set(data, forKey: pendingPlansKey)
+        }
+    }
+
+    static func loadPendingPlans() -> [PendingPlan] {
+        guard let data = defaults?.data(forKey: pendingPlansKey),
+              let list = try? JSONDecoder().decode([PendingPlan].self, from: data) else { return [] }
+        return list
+    }
+
+    /// Hands the queued plans to the app and empties the queue.
+    static func takePendingPlans() -> [PendingPlan] {
+        let list = loadPendingPlans()
+        if !list.isEmpty { defaults?.removeObject(forKey: pendingPlansKey) }
+        return list
+    }
+
+    /// Planned already: in the app, or queued by the widget.
+    static func isPlanned(spotID: UUID, start: Date) -> Bool {
+        let near: (Date) -> Bool = { abs($0.timeIntervalSince(start)) < 60 }
+        return loadPlanned().contains { $0.spotID == spotID && near($0.start) }
+            || loadPendingPlans().contains { $0.spotID == spotID && near($0.start) }
+    }
+
+    // MARK: Widget configurations (analytics)
+
+    /// What each placed widget shows, as last loaded by the widget: key
+    /// "<kind>|<family>", value the place type ("current", "saved", "spot",
+    /// "city"). The app compares it with `WidgetCenter` to send
+    /// `widget_configured` — the widget itself can't send events.
+    static func noteConfiguration(kind: String, family: String, place: String) {
+        var map = loadConfigurations()
+        let key = "\(kind)|\(family)"
+        guard map[key] != place else { return }
+        map[key] = place
+        defaults?.set(map, forKey: configsKey)
+    }
+
+    static func loadConfigurations() -> [String: String] {
+        defaults?.dictionary(forKey: configsKey) as? [String: String] ?? [:]
+    }
+
+    /// Tags a widget link with the widget kind (`w=weekend`) for analytics.
+    static func tagged(_ url: URL, kind: String) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = components.queryItems ?? []
+        items.append(URLQueryItem(name: kindKey, value: kind))
+        components.queryItems = items
+        return components.url ?? url
+    }
+
+    static let kindKey = "w"
+    static let weekendTag = "weekend"
 
     /// `pickhour://spot/<id>` — same scheme the app handles in RootView.
     static func spotURL(_ id: UUID) -> URL {

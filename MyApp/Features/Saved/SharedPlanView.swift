@@ -14,6 +14,10 @@ struct SharedPlanView: View {
     @State private var working = false
     @State private var message: String?
     @State private var notificationsDenied = false
+    /// Remembered for the next invite; sent only with an answer.
+    @AppStorage("plan.rsvpName") private var rsvpName = ""
+    /// The tapped answer while its request is out (cleared on failure).
+    @State private var pendingAnswer: PlanResponse?
 
     private enum Phase {
         case loading
@@ -101,6 +105,8 @@ struct SharedPlanView: View {
                 Text("Times are local to the spot.")
             }
 
+            rsvpSection(plan)
+
             Section {
                 if following {
                     Label("You're following this plan", systemImage: "bell")
@@ -151,6 +157,61 @@ struct SharedPlanView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func rsvpSection(_ plan: SharedPlan) -> some View {
+        let mine = app.planSync.followed.first { $0.shareToken == token }
+        let summary = PlanResponse.summary(going: mine?.goingCount ?? plan.goingCount ?? 0,
+                                           maybe: mine?.maybeCount ?? plan.maybeCount ?? 0)
+        return Section {
+            Picker("Your Answer", selection: Binding<PlanResponse?>(
+                get: { pendingAnswer ?? mine?.response },
+                set: { answer in
+                    if let answer { Task { await respond(answer) } }
+                }
+            )) {
+                ForEach(PlanResponse.allCases, id: \.self) { answer in
+                    Text(answer.title).tag(Optional(answer))
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(working)
+            TextField("Your Name (Optional)", text: $rsvpName)
+                .onSubmit {
+                    if let answer = mine?.response { Task { await respond(answer) } }
+                }
+            if !summary.isEmpty {
+                Text(verbatim: summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Are You Going?")
+        } footer: {
+            Text("Only the person who shared the plan sees your answer and name. Answering also follows the plan.")
+        }
+    }
+
+    private func respond(_ answer: PlanResponse) async {
+        guard !working else { return }
+        working = true
+        pendingAnswer = answer
+        defer {
+            working = false
+            pendingAnswer = nil
+        }
+        message = nil
+        switch await app.planSync.respond(token: token, answer, name: rsvpName) {
+        case .done:
+            app.track("plan_rsvp", ["response": .string(answer.rawValue)])
+        case .ownPlan:
+            message = PlanErrorMessage.text(code: "own_plan", context: .follow)
+        case .denied, .needsPlus:
+            break
+        case .failed(let text):
+            message = text
+        }
     }
 
     private func load() async {

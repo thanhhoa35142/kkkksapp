@@ -64,7 +64,9 @@ struct RootView: View {
         let id = SpotLink.spotID(from: url)
         let fromWidget = PlanLink.source(of: url) == PlanLink.widgetSource
         if fromWidget {
-            app.track("widget_opened", ["hasSpot": .bool(id != nil)])
+            let kind = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == WidgetBridge.kindKey }?.value ?? "bestNow"
+            app.track("widget_opened", ["hasSpot": .bool(id != nil), "kind": .string(kind)])
         }
         if url.scheme == "pickhour" && url.host == "paywall" {
             if !app.isPlus { app.paywall = .widgets }

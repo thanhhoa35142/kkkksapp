@@ -88,6 +88,11 @@ struct PlanDetailView: View {
                 alertsSection(plan)
             }
 
+            if let remote = plan.serverID.flatMap({ app.planSync.owned[$0] }),
+               let guests = remote.guests, !guests.isEmpty {
+                guestsSection(guests)
+            }
+
             Section {
                 Button("Open Spot", systemImage: "map") {
                     dismiss()
@@ -139,6 +144,35 @@ struct PlanDetailView: View {
     }
 
     // MARK: Suggestion
+
+    /// Who answered the shared link: going first, then maybe, then can't go.
+    private func guestsSection(_ guests: [PlanGuest]) -> some View {
+        let rows = PlanResponse.allCases.flatMap { answer in guests.filter { $0.answer == answer } }
+        let summary = PlanResponse.summary(going: guests.filter { $0.answer == .going }.count,
+                                           maybe: guests.filter { $0.answer == .maybe }.count)
+        return Section {
+            ForEach(rows.indices, id: \.self) { index in
+                let guest = rows[index]
+                LabeledContent {
+                    if let answer = guest.answer {
+                        Text(answer.title)
+                    }
+                } label: {
+                    if let name = guest.name {
+                        Text(verbatim: name)
+                    } else {
+                        Text("Someone")
+                    }
+                }
+            }
+        } header: {
+            Text("Who's Coming")
+        } footer: {
+            if !summary.isEmpty {
+                Text(verbatim: summary)
+            }
+        }
+    }
 
     private func suggestionSection(_ plan: PicnicPlan, alternative: PlanAlternative,
                                    better: PlanWindow) -> some View {

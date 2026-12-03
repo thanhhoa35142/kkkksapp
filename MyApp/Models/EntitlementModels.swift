@@ -12,6 +12,9 @@ struct Entitlement: Codable {
     let autoRenew: Bool?
     /// "purchased" | "family_shared" — set when Plus comes via Apple Family Sharing.
     let ownership: String?
+    /// End of the App Store billing grace period, when a renewal failed. The
+    /// server keeps Plus until then, after `expiresAt` has passed.
+    var graceExpiresAt: Date? = nil
 
     var isPlus: Bool { plan == "plus" }
     var isFamilyShared: Bool { ownership == "family_shared" }
@@ -19,6 +22,7 @@ struct Entitlement: Codable {
     /// Whether a cached entitlement is still valid offline.
     func isValid(at now: Date = .now) -> Bool {
         guard isPlus else { return false }
+        if let graceExpiresAt, graceExpiresAt > now { return true }
         if let expiresAt { return expiresAt > now }
         return true
     }

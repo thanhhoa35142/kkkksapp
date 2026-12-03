@@ -22,6 +22,12 @@ extension APIClient {
         try await send(.post, "/v1/plan-follows/\(token)", body: EmptyBody())
     }
 
+    /// `PUT /v1/plan-follows/{token}/response` — answers a shared plan and
+    /// follows it; returns the follower view with the new answer.
+    func respondToPlan(token: String, _ request: PlanRespondRequest) async throws -> ServerPlan {
+        try await send(.put, "/v1/plan-follows/\(token)/response", body: request)
+    }
+
     /// `DELETE /v1/plan-follows/{token}` → always 204.
     func unfollowPlan(token: String) async throws {
         try await delete("/v1/plan-follows/\(token)")

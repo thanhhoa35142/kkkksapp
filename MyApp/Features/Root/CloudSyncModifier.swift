@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -35,8 +36,9 @@ struct CloudSyncModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             // Debounced push/merge whenever local SwiftData or Plus/enabled state changes.
+            // Runs on Free / sync off too: the store then only records deletes
+            // and edits, so they are not undone from iCloud when sync resumes.
             .task(id: changeKey) {
-                guard app.isPlus, app.cloudSync.isEnabled else { return }
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
                 app.cloudSync.sync(
                     favorites: favorites,
@@ -57,9 +59,10 @@ struct CloudSyncModifier: ViewModifier {
                 )
             }
             // Live remote changes pushed from another device via iCloud.
+            // Posted on a background queue; the store is main-actor only.
             .onReceive(NotificationCenter.default.publisher(
                 for: NSUbiquitousKeyValueStore.didChangeExternallyNotification
-            )) { _ in
+            ).receive(on: DispatchQueue.main)) { _ in
                 app.cloudSync.sync(
                     favorites: favorites,
                     plans: plans,

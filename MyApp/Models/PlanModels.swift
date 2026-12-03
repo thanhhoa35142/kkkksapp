@@ -22,7 +22,17 @@ struct ServerPlan: Decodable, Identifiable, Equatable {
     /// Owner only.
     let baselineScore: Int?
     let followerCount: Int?
+    /// Answers so far, owner and follower alike.
+    let goingCount: Int?
+    let maybeCount: Int?
+    /// Owner only: who answered, in answer order.
+    let guests: [PlanGuest]?
+    /// Follower only: this device's answer and the name it gave.
+    let myResponse: String?
+    let myName: String?
 
+    /// nil before answering (or for an answer this version doesn't know).
+    var response: PlanResponse? { myResponse.flatMap(PlanResponse.init(rawValue:)) }
     var isOwner: Bool { role == "owner" }
     var isFollower: Bool { role == "follower" }
     /// Not canceled and not ended.
@@ -85,6 +95,8 @@ struct SharedPlan: Decodable {
     let capReason: String?
     /// Codes of the window's worst hour (at most 3).
     let reasons: [Reason]?
+    let goingCount: Int?
+    let maybeCount: Int?
 
     var planStatus: PlanStatus? { PlanStatus(serverState: state) }
     var timeZone: TimeZone { TimeZone(identifier: tz) ?? .current }
@@ -92,6 +104,41 @@ struct SharedPlan: Decodable {
         PlanWindow(spotID: spot.id, spotName: spot.displayName, timeZone: timeZone,
                    start: start, end: end, score: score ?? 0)
     }
+}
+
+/// A friend's answer to a shared plan.
+enum PlanResponse: String, CaseIterable {
+    case going, maybe, no
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .going: return "Going"
+        case .maybe: return "Maybe"
+        case .no: return "Can't Go"
+        }
+    }
+
+    /// "3 going · 1 maybe"; empty before anyone answered.
+    static func summary(going: Int, maybe: Int) -> String {
+        var parts: [String] = []
+        if going > 0 { parts.append(String(localized: "\(going) going")) }
+        if maybe > 0 { parts.append(String(localized: "\(maybe) maybe")) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Owner view: one answer. No name when the friend left it empty.
+struct PlanGuest: Decodable, Equatable {
+    let name: String?
+    let response: String
+
+    var answer: PlanResponse? { PlanResponse(rawValue: response) }
+}
+
+/// `PUT /v1/plan-follows/{token}/response` body.
+struct PlanRespondRequest: Encodable {
+    let response: String
+    let name: String
 }
 
 /// Body-less POST (`/v1/plan-follows/{token}`): the server reads no body.

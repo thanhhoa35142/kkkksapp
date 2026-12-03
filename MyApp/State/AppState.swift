@@ -143,6 +143,8 @@ final class AppState {
             entitlement = decoded
         }
         nudge.homeProvider = { [weak self] in self?.nudgeHome() }
+        let planSync = planSync
+        cloudSync.onPlanRemoved = { serverID in planSync.forget(serverID: serverID) }
     }
 
     func setFilters(_ value: SpotFilters) {

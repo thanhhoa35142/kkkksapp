@@ -22,6 +22,8 @@ final class PlanSyncStore {
 
     /// Active followed plans, by start.
     private(set) var followed: [ServerPlan] = []
+    /// This device's server plans by server id (answers for the plan sheet).
+    private(set) var owned: [UUID: ServerPlan] = [:]
     /// Local plan ids with a request in flight (toggle shows progress).
     private(set) var busy: Set<UUID> = []
     /// Bumped to ask the root to reconcile (it has the model context).
@@ -66,6 +68,7 @@ final class PlanSyncStore {
         }
         guard creating == 0 else { return }
         followed = items.filter { $0.isFollower && $0.isActive }.sorted { $0.start < $1.start }
+        owned = Dictionary(items.filter(\.isOwner).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         // Re-read after the await: an overlapping sync (launch + foreground)
         // may have imported plans since `local` was taken. The fetch sees
@@ -200,6 +203,30 @@ final class PlanSyncStore {
         }
     }
 
+    /// Answers a shared plan (going / maybe / can't go) with an optional name
+    /// only the person who shared it sees. The server follows the plan too,
+    /// so forecast alerts come with it; notification permission is asked
+    /// here, but an answer doesn't need it.
+    func respond(token: String, _ answer: PlanResponse, name: String) async -> Result {
+        guard PlanShareLink.isValidToken(token) else {
+            return .failed(PlanErrorMessage.text(code: "not_found", context: .follow))
+        }
+        _ = await Self.allowNotifications()
+        do {
+            let plan = try await api.respondToPlan(
+                token: token, PlanRespondRequest(response: answer.rawValue, name: name))
+            followed.removeAll { $0.shareToken == token }
+            followed.append(plan)
+            followed.sort { $0.start < $1.start }
+            return .done
+        } catch let error as APIError where error.code == "own_plan" {
+            return .ownPlan
+        } catch {
+            Log.api.error("plan respond failed: \(ErrorSummary.describe(error), privacy: .public)")
+            return .failed(PlanErrorMessage.text(for: error, context: .follow))
+        }
+    }
+
     /// Always 204 on the server; a failed call is restored by the next sync.
     func unfollow(token: String) async {
         followed.removeAll { $0.shareToken == token }
@@ -212,6 +239,7 @@ final class PlanSyncStore {
     /// follow) is deleted by `AppState.deleteMyData`.
     func reset() {
         followed = []
+        owned = [:]
         busy = []
         pendingCancels = []
     }
