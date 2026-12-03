@@ -604,7 +604,7 @@ struct WeekendWidgetView: View {
                 VStack(spacing: 0) {
                     Text(day.shortName)
                         .font(.caption2)
-                    Text(day.score.map { "\($0)" } ?? "–")
+                    Text(verbatim: day.score.map { "\($0)" } ?? "–")
                         .font(.title3.weight(.semibold))
                         .monospacedDigit()
                 }
