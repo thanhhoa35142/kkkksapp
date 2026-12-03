@@ -82,12 +82,11 @@ struct WidgetPlanSync: ViewModifier {
     /// when the set changes. Place types come from the widgets themselves
     /// (`WidgetBridge.noteConfiguration`); no place names leave the device.
     private func reportConfigurations() async {
-        let infos: [WidgetInfo]
-        do {
-            infos = try await WidgetCenter.shared.currentConfigurations()
-        } catch {
-            return
+        // The completion-handler API: the async one is iOS 18+ (app: iOS 17).
+        let result = await withCheckedContinuation { continuation in
+            WidgetCenter.shared.getCurrentConfigurations { continuation.resume(returning: $0) }
         }
+        guard case .success(let infos) = result else { return }
         let places = WidgetBridge.loadConfigurations()
         let entries = infos.map { info -> (kind: String, family: String, place: String) in
             let family = info.family.analyticsName
