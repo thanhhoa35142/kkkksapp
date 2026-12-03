@@ -26,6 +26,18 @@ final class FavoriteSpot {
         self.sortIndex = sortIndex
         addedAt = .now
     }
+
+    init(cloud: CloudFavorite) {
+        spotID = cloud.spotID
+        name = cloud.name
+        kind = cloud.kind
+        city = cloud.city
+        tz = cloud.tz
+        latitude = cloud.latitude
+        longitude = cloud.longitude
+        sortIndex = cloud.sortIndex
+        addedAt = cloud.addedAt
+    }
 }
 
 enum Favorites {

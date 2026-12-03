@@ -8,27 +8,38 @@ final class SpotDetailModel {
     private(set) var detail: SpotDetail?
     private(set) var forecast: [ForecastPoint] = []
     private(set) var phase: Phase = .loading
+    /// Non-nil when showing cached data because the network failed offline.
+    private(set) var offlineUpdatedAt: Date?
 
     /// Hour chosen on the chart; nil = follow the app-wide "When".
     var selectedHour: Date?
 
     func load(id: UUID) async {
         if detail == nil { phase = .loading }
-        async let detailCall = AppConfig.apiClient.spot(id: id)
-        async let forecastCall = AppConfig.apiClient.forecast(spotID: id)
+        offlineUpdatedAt = nil
+        async let detailCall = ForecastCache.shared.spot(id: id)
+        async let forecastCall = ForecastCache.shared.forecastWithMeta(spotID: id)
+        var oldestOffline: Date?
         do {
-            detail = try await detailCall
+            let result = try await detailCall
+            detail = result.detail
+            if let at = result.offlineAt { oldestOffline = at }
             phase = .loaded
         } catch is CancellationError {
             return
         } catch {
-            phase = detail == nil ? .failed(error.localizedDescription) : .loaded
+            phase = detail == nil ? .failed(LoadErrorMessage.text(for: error)) : .loaded
         }
         do {
-            forecast = try await forecastCall
+            let result = try await forecastCall
+            forecast = result.points
+            if let at = result.offlineAt {
+                oldestOffline = oldestOffline.map { min($0, at) } ?? at
+            }
         } catch {
-            Log.api.error("forecast failed: \(error.localizedDescription)")
+            Log.api.error("forecast failed: \(ErrorSummary.describe(error), privacy: .public)")
         }
+        offlineUpdatedAt = oldestOffline
     }
 
     func point(at hour: Date) -> ForecastPoint? {

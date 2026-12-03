@@ -1,0 +1,74 @@
+name: performance
+
+# Launch time, memory, CPU on the iOS Simulator (MyAppUITests/PerformanceTests),
+# fixture data, no backend. Started by hand only (macOS minutes are costly):
+#   - on a PR: add the label "perf" (remove and re-add to run again)
+#   - on main: Actions > performance > Run workflow
+# Simulator numbers: compare runs with each other, not with a device.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'perf'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 scripts/pick-simulator.py iPhone Pro \
+            || xcrun simctl list devices available -j | python3 scripts/pick-simulator.py iPhone)
+          echo "Simulator: $UDID"
+          echo "PERF_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Build for testing
+        run: |
+          xcodebuild \
+            -project MyApp.xcodeproj -scheme MyApp \
+            -destination "id=$PERF_UDID" -configuration Debug \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build-for-testing | tail -20
+
+      - name: Performance tests
+        run: |
+          mkdir -p build/perf
+          set -o pipefail
+          xcodebuild \
+            -project MyApp.xcodeproj -scheme MyApp \
+            -destination "id=$PERF_UDID" -configuration Debug \
+            -derivedDataPath build/dd \
+            -resultBundlePath build/perf.xcresult \
+            -only-testing:MyAppUITests/PerformanceTests \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test-without-building 2>&1 | tee build/perf/test.log
+
+      - name: Summary
+        if: always()
+        run: |
+          grep -E "measured \[|Test Case .*(passed|failed)|error:" build/perf/test.log > build/perf/summary.txt || true
+          cat build/perf/summary.txt
+          { echo '### Performance (Simulator)'; echo '```'; cat build/perf/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance
+          path: |
+            build/perf
+            build/perf.xcresult
