@@ -347,6 +347,38 @@ final class PhoneScreenshotTests: XCTestCase {
 
     /// Drags `element` up to just under the navigation bar, holding at the
     /// end so the list does not keep scrolling.
+    /// Scrolls a list row into the visible area (above the floating tab
+    /// bar) and taps its centre. Saved's plan row sits below the fold in
+    /// longer languages, where `isHittable` throws ("activation point
+    /// invalid") instead of answering, so it is never asked here.
+    @discardableResult
+    private func revealAndTap(_ element: XCUIElement, _ what: String, in app: XCUIApplication) -> Bool {
+        guard element.waitForExistence(timeout: 10) else {
+            XCTFail("could not find \(what)")
+            return false
+        }
+        let visible = CGRect(x: 0, y: app.frame.height * 0.12,
+                             width: app.frame.width, height: app.frame.height * 0.72)
+        for _ in 0..<8 {
+            let frame = element.frame
+            if !frame.isEmpty, visible.contains(CGPoint(x: frame.midX, y: frame.midY)) { break }
+            if frame.midY < visible.minY {
+                app.swipeDown(velocity: .slow)
+            } else {
+                app.swipeUp(velocity: .slow)
+            }
+            settle(0.8)
+        }
+        let frame = element.frame
+        guard !frame.isEmpty, visible.contains(CGPoint(x: frame.midX, y: frame.midY)) else {
+            XCTFail("could not scroll to \(what)")
+            return false
+        }
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        settle(1.5)
+        return true
+    }
+
     private func bringToTop(_ element: XCUIElement, in app: XCUIApplication) {
         let target = app.navigationBars.firstMatch.exists
             ? app.navigationBars.firstMatch.frame.maxY + 16
@@ -430,11 +462,9 @@ final class PhoneScreenshotTests: XCTestCase {
         let app = launch(dark: dark, extra: ["-UITestPlanStory", "YES"])
         waitForResults(app, "website plan")
         openTab(app, "Saved")
-        let row = id(app, "picnicPlanRow")
-        if !row.waitForExistence(timeout: 10) {
-            XCTFail("the fixture plan was not imported")
+        guard revealAndTap(id(app, "picnicPlanRow"), "the fixture plan's row", in: app) else {
+            return app.terminate()
         }
-        guard tap(row, "plan row", in: app) else { return app.terminate() }
         settle(1.5)
         capture(name)
         app.swipeUp(velocity: .slow)
@@ -472,7 +502,7 @@ final class PhoneScreenshotTests: XCTestCase {
         }
         openTab(app, "Saved")
         capture("28-saved-with-plan")
-        if tap(id(app, "picnicPlanRow"), "plan row", in: app) {
+        if revealAndTap(id(app, "picnicPlanRow"), "plan row", in: app) {
             capture("29-plan-sheet")
         }
         app.terminate()

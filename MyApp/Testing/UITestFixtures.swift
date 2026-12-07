@@ -428,7 +428,7 @@ enum UITestFixtures {
 
     /// `-UITestPlanStory`: Vondelpark next Saturday 16:00–19:00 (fixture-local),
     /// planned at 86, now 41 and "worse"; three going and one maybe; the
-    /// server suggests the same spot on Sunday 13:00–16:00 at 84.
+    /// server suggests the same spot earlier that day, 12:00–15:00 at 84.
     private static func planStory() -> JSON {
         let calendar = localCalendar
         let today = calendar.startOfDay(for: .now)
@@ -437,7 +437,6 @@ enum UITestFixtures {
         func at(_ day: Date, _ hour: Int) -> Date {
             calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
         }
-        let sunday = calendar.date(byAdding: .day, value: 1, to: saturday) ?? saturday
         let spot = spots[0]
         let guests: [JSON] = [
             ["name": "Anna", "response": "going"],
@@ -451,7 +450,7 @@ enum UITestFixtures {
             "spot": ["id": spot.id.uuidString, "name": spot.name, "kind": spot.kind] as JSON,
             "start": iso(at(saturday, 16)), "end": iso(at(saturday, 19)),
             "state": "worse", "score": 41, "capReason": NSNull(),
-            "alternative": ["type": "time", "start": iso(at(sunday, 13)), "end": iso(at(sunday, 16)),
+            "alternative": ["type": "time", "start": iso(at(saturday, 12)), "end": iso(at(saturday, 15)),
                             "score": 84] as JSON,
             "createdAt": iso(.now.addingTimeInterval(-2 * 86_400)),
             "baselineScore": 86, "followerCount": 4, "goingCount": 3, "maybeCount": 1,
