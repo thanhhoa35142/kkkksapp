@@ -422,13 +422,21 @@ final class PhoneScreenshotTests: XCTestCase {
     private func websiteBestNow(dark: Bool, name: String) {
         let app = launch(dark: dark)
         waitForResults(app, "website best now")
+        // Filters persist between launches: tap only when the chip is off,
+        // and turn it off again after the capture so later tests (and the
+        // dark run) start without it.
         let chip = id(app, "activityMode.kids")
-        if tap(chip, "With Kids chip", in: app) {
+        let wasOn = chip.waitForExistence(timeout: 5) && chip.isSelected
+        if !wasOn, tap(chip, "With Kids chip", in: app) {
             waitForResults(app, "website best now, with kids")
         }
         // No swipe back to the top: the chips are the first row and the list
         // has not moved, and a swipe down there would start pull-to-refresh.
         capture(name)
+        if chip.isSelected {
+            chip.tap()
+            settle(1)
+        }
         app.terminate()
     }
 
