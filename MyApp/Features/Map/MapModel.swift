@@ -32,6 +32,7 @@ final class MapModel {
     /// debounced load in the view.
     private(set) var region: MKCoordinateRegion?
     private(set) var regionVersion = 0
+    @ObservationIgnored private var generation = 0
 
     // Time-lapse
     var hourOffset: Int?
@@ -40,6 +41,19 @@ final class MapModel {
 
     var hoursAvailable: Int {
         features.map { $0.properties.scores?.count ?? 0 }.max() ?? 0
+    }
+
+    /// Average score of the loaded (visible) spots per hour offset — the
+    /// scrubber's sparkline. nil where no spot has a score that hour.
+    var hourlyAverages: [Int?] {
+        (0..<hoursAvailable).map { index in
+            let values = features.compactMap { f -> Int? in
+                guard let scores = f.properties.scores, index < scores.count else { return nil }
+                return scores[index].score
+            }
+            guard !values.isEmpty else { return nil }
+            return Int((Double(values.reduce(0, +)) / Double(values.count)).rounded())
+        }
     }
 
     var timelapseHour: Date? {
@@ -81,20 +95,26 @@ final class MapModel {
 
     func load(when: WhenSelection, app: AppState) async {
         guard let region else { return }
+        generation += 1
+        let gen = generation
         let span = max(region.span.latitudeDelta, region.span.longitudeDelta)
         tooWide = span > Self.maxSpan
         guard !tooWide else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer { if gen == generation { isLoading = false } }
         let from = when.resolved
+        // Free: the time-lapse never runs past tomorrow (spec §15), so the
+        // scrubbed hour can always become the app's "When".
+        let hours = HourWindow.hours(from: from, isPlus: app.isPlus, maxHours: Self.timelapseHours)
         do {
             let collection = try await AppConfig.apiClient.spots(
                 bbox: GeoMath.bbox(for: region, padding: 0.01),
                 when: when.apiDate,
                 from: from,
-                hours: Self.timelapseHours,
+                hours: max(hours, 1),
                 includeArea: span < Self.outlineSpan,
                 filters: app.filters)
+            guard gen == generation, !Task.isCancelled else { return }
             features = collection.features
             loadedFrom = from
             error = nil
@@ -102,9 +122,12 @@ final class MapModel {
             if let offset = hourOffset, offset >= hoursAvailable { hourOffset = nil }
         } catch is CancellationError {
             return
+        } catch let err as URLError where err.code == .cancelled {
+            return
         } catch {
-            self.error = error.localizedDescription
-            Log.api.error("map spots failed: \(error.localizedDescription)")
+            guard gen == generation, !Task.isCancelled else { return }
+            self.error = LoadErrorMessage.text(for: error)
+            Log.api.error("map spots failed: \(ErrorSummary.describe(error), privacy: .public)")
         }
     }
 
@@ -134,6 +157,12 @@ final class MapModel {
         playTask?.cancel()
         playTask = nil
         isPlaying = false
+    }
+
+    /// Hour being previewed, or nil at the start (= the app's "When").
+    var previewHour: Date? {
+        guard let hourOffset, hourOffset > 0 else { return nil }
+        return timelapseHour
     }
 
     /// Ends the time-lapse and goes back to the selected hour.

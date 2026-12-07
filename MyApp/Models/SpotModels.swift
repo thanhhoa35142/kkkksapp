@@ -44,14 +44,14 @@ struct SpotFeature: Decodable {
 
 // MARK: - Spot detail
 
-struct SpotDetail: Decodable {
-    struct Amenity: Decodable {
+struct SpotDetail: Codable {
+    struct Amenity: Codable {
         let type: String
         let distanceM: Int
         let source: String
     }
 
-    struct Source: Decodable {
+    struct Source: Codable {
         let source: String
         let sourceId: String
         let version: Int?
@@ -87,8 +87,8 @@ struct HourScore: Decodable {
     let capReason: String?
 }
 
-struct ForecastPoint: Decodable {
-    struct Components: Decodable {
+struct ForecastPoint: Codable {
+    struct Components: Codable {
         let weather: Int?
         let crowd: Int?
         let amenity: Int?
@@ -102,4 +102,16 @@ struct ForecastPoint: Decodable {
     let capReason: String?
     let reasons: [Reason]
     let confidence: Int
+    /// Raw provider forecast behind the score (metric). Absent when the hour
+    /// has no weather row; each value is nil when the provider had none.
+    let weather: Weather?
+
+    struct Weather: Codable {
+        let tempC: Double?
+        let feelsLikeC: Double?
+        let precipProb: Int?
+        let windKmh: Double?
+        let uv: Double?
+        let cloud: Int?
+    }
 }

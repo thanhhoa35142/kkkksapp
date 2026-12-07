@@ -21,6 +21,20 @@ struct RecommendationList: Decodable {
         }
     }
 
+    /// How old the data behind the scores is (`freshness` in the response).
+    /// Decoded loosely: a missing field or an unknown status means fresh, so a
+    /// new server value never fails the whole list.
+    struct Freshness: Decodable {
+        let status: String?
+        /// RFC 3339; kept as text so a bad date cannot fail the decode.
+        let asOf: String?
+
+        var isStale: Bool { status == "stale" }
+        var isExpired: Bool { status == "expired" }
+        var asOfDate: Date? { asOf.flatMap { try? APIClient.parseDate($0) } }
+    }
+
     let when: Date
     let items: [Item]
+    var freshness: Freshness? = nil
 }

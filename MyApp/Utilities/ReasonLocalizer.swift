@@ -25,13 +25,26 @@ enum ReasonLocalizer {
         case "weather.cloudy":
             return String(localized: "Overcast")
 
-        // Crowd
+        // Ground moisture after rain (estimate, never phrased as a measurement)
+        case "ground.wet":
+            if let hour = dryHour(params) {
+                return String(localized: "Grass may be wet · drier around \(hour)")
+            }
+            return String(localized: "Grass may still be wet")
+        case "ground.damp":
+            if let hour = dryHour(params) {
+                return String(localized: "Grass may be damp · drier around \(hour)")
+            }
+            return String(localized: "Grass may still be damp")
+
+        // Crowd — time-neutral: the viewed hour may be later today or
+        // another day, and crowd levels are an estimate (UI_SPEC §16).
         case "crowd.low":
-            return String(localized: "Quiet right now")
+            return String(localized: "Usually quiet at this hour")
         case "crowd.moderate":
             return String(localized: "Some people around")
         case "crowd.high":
-            return String(localized: "Busy right now")
+            return String(localized: "Usually busy at this hour")
 
         // Amenities / freshness
         case "amenity.well_equipped":
@@ -39,17 +52,23 @@ enum ReasonLocalizer {
         case "fresh.recent":
             return String(localized: "Recently verified")
 
+        // Getaways (best weather across cities)
+        case "getaway.dry_day":
+            return String(localized: "Dry all day")
+        case "getaway.long_window":
+            return String(localized: "\(hours(params)) hours of good weather")
+
         // Hard caps — these explain a low score, order matters in UI
         case "cap.rain":
-            return String(localized: "Rain expected — score capped")
+            return String(localized: "Rain likely")
         case "cap.heat":
-            return String(localized: "Extreme heat — score capped")
+            return String(localized: "Too hot to sit out")
         case "cap.cold":
-            return String(localized: "Freezing — score capped")
+            return String(localized: "Too cold for a picnic")
         case "cap.dark":
-            return String(localized: "After dark — score capped")
+            return String(localized: "Too dark for a picnic")
         case "cap.twilight":
-            return String(localized: "Dusk or dawn — score capped")
+            return String(localized: "The sun is low")
 
         default:
             // Unknown codes are dropped by callers via `isKnown` — never shown raw.
@@ -70,9 +89,12 @@ enum ReasonLocalizer {
         case "weather.hot": "thermometer.sun.fill"
         case "weather.cold": "thermometer.snowflake"
         case "weather.cloudy": "cloud.fill"
+        case "ground.wet", "ground.damp": "humidity.fill"
         case "crowd.low", "crowd.moderate", "crowd.high": "person.2.fill"
         case "amenity.well_equipped": "toilet.fill"
         case "fresh.recent": "checkmark.seal.fill"
+        case "getaway.dry_day": "sun.max"
+        case "getaway.long_window": "clock.fill"
         case "cap.rain": "cloud.heavyrain.fill"
         case "cap.heat": "thermometer.sun.fill"
         case "cap.cold": "snowflake"
@@ -95,9 +117,26 @@ enum ReasonLocalizer {
         return Format.temperature(celsius: t)
     }
 
+    /// `hours` is a whole number of good hours (`getaway.long_window`).
+    private static func hours(_ params: [String: JSONValue]?) -> String {
+        guard let h = param(params, "hours") else { return "--" }
+        return String(Int(h.rounded()))
+    }
+
     /// `prob` is a 0–100 percentage already.
     private static func prob(_ params: [String: JSONValue]?) -> String {
         guard let p = param(params, "prob") else { return "--" }
         return String(Int(p.rounded()))
+    }
+
+    /// `dryHour` is a spot-local hour (0–23), formatted in the device's 12/24 h clock.
+    private static func dryHour(_ params: [String: JSONValue]?) -> String? {
+        guard let raw = param(params, "dryHour") else { return nil }
+        let h = Int(raw.rounded())
+        guard (0...23).contains(h),
+              let date = Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: .now) else {
+            return nil
+        }
+        return Format.hour(date)
     }
 }

@@ -23,7 +23,7 @@ enum PaywallSurvey {
         /// Feature votes shuffled per showing (no position bias); the two
         /// "why not" answers stay last.
         static func ordered() -> [Choice] {
-            [.shade, .offline, .weights, .sync].shuffled() + [.price, .frequency]
+            [.shade, .offline, .weights].shuffled() + [.price, .frequency]
         }
     }
 
