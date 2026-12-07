@@ -117,10 +117,12 @@ struct ActivityModeSection: View {
             Button { toggle(mode) } label: { label }
                 .buttonStyle(.borderedProminent)
                 .accessibilityAddTraits(.isSelected)
+                .accessibilityIdentifier("activityMode.\(mode.rawValue)")
         } else {
             Button { toggle(mode) } label: { label }
                 .buttonStyle(.bordered)
                 .disabled(mode == .sunset && locating)
+                .accessibilityIdentifier("activityMode.\(mode.rawValue)")
         }
     }
 

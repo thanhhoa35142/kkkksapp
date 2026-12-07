@@ -14,6 +14,11 @@ import SwiftUI
 /// - `-UITestAppearance dark|light` → color scheme for screenshots (default: system)
 /// - `-UITestDelay <seconds>` → every response waits this long (loading states)
 /// - `-UITestOffline YES` → every request fails as "not connected to the internet"
+/// - `-UITestVariedWeek YES` → five saved spots whose best day and hours differ,
+///   so This Week shows several parks (website shot of Saved)
+/// - `-UITestPlanStory YES` → one synced plan for next Saturday that turned
+///   worse: 41 now (86 when planned), friends' answers and a better time
+///   (website shot of the plan sheet)
 ///
 /// Names are deliberately long/awkward to catch wrapping and truncation.
 enum UITestFixtures {
@@ -48,6 +53,16 @@ enum UITestFixtures {
 
     static var isPlus: Bool {
         UserDefaults.standard.string(forKey: "UITestPlan") == "plus"
+    }
+
+    /// `-UITestVariedWeek YES`: per-spot day bias and peak hour (see `score`).
+    static var isVariedWeek: Bool {
+        UserDefaults.standard.bool(forKey: "UITestVariedWeek")
+    }
+
+    /// `-UITestPlanStory YES`: `GET /v1/plans` answers `planStory`.
+    static var isPlanStory: Bool {
+        UserDefaults.standard.bool(forKey: "UITestPlanStory")
     }
 
     /// URLSession whose requests never leave the process.
@@ -134,8 +149,13 @@ enum UITestFixtures {
         let hour = calendar.component(.hour, from: date)
         let day = calendar.component(.weekday, from: date)
         guard (8..<20).contains(hour) else { return (10, "dark") }
-        let curve = sin(Double(hour - 8) / 12 * .pi)       // 0 → 1 → 0
-        let wobble = Double((day * 7) % 11) - 5             // per-day variation
+        var curve = sin(Double(hour - 8) / 12 * .pi)       // 0 → 1 → 0
+        var wobble = Double((day * 7) % 11) - 5             // per-day variation
+        if isVariedWeek, let varied = variedWeek[spot.id] {
+            // Peak earlier or later per spot, and a different winner per day.
+            curve = max(0, sin((Double(hour - 8) - Double(varied.peakShift)) / 12 * .pi))
+            wobble += Double(varied.dayBias[day - 1])
+        }
         let value = Double(spot.base) - 18 + curve * 22 + wobble
         return (max(5, min(98, Int(value.rounded()))), spot.cap)
     }
@@ -160,15 +180,35 @@ enum UITestFixtures {
         return calendar
     }
 
+    /// `-UITestVariedWeek`: the saved spots and how each one's week differs.
+    /// `dayBias` is indexed by weekday − 1 (Sunday first). With the bases
+    /// (86, 74, 70, 66, 62) the day's best is Vondelpark on Sunday and
+    /// Saturday, Koningin Wilhelminapark on Monday and Wednesday, Westerpark
+    /// on Tuesday, Oosterpark on Thursday and Sarphatipark on Friday.
+    struct VariedSpot {
+        let peakShift: Int
+        let dayBias: [Int]
+    }
+
+    static let variedWeek: [UUID: VariedSpot] = [
+        spots[0].id: VariedSpot(peakShift: 0, dayBias: [0, -14, -10, -16, -6, -12, 4]),
+        spots[1].id: VariedSpot(peakShift: -2, dayBias: [-4, 8, -6, 10, -8, 4, -10]),
+        spots[4].id: VariedSpot(peakShift: 2, dayBias: [10, -6, 12, -4, 2, -8, 0]),
+        spots[5].id: VariedSpot(peakShift: -3, dayBias: [-6, 4, -8, 2, 18, -4, 6]),
+        spots[6].id: VariedSpot(peakShift: 3, dayBias: [4, -2, 0, -6, -4, 20, -8]),
+    ]
+
     // MARK: Favorites
 
-    /// In-memory store with three saved spots (Saved, This Week).
+    /// In-memory store with three saved spots (Saved, This Week), or the five
+    /// of `variedWeek` with `-UITestVariedWeek`.
     static func makeModelContainer() -> ModelContainer? {
         guard isActive else { return nil }
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         guard let container = try? ModelContainer(for: FavoriteSpot.self, PicnicPlan.self, configurations: config) else { return nil }
         let context = ModelContext(container)
-        for (index, spot) in spots.prefix(3).enumerated() {
+        let saved = isVariedWeek ? [spots[0], spots[4], spots[1], spots[5], spots[6]] : Array(spots.prefix(3))
+        for (index, spot) in saved.enumerated() {
             let summary = SpotSummary(id: spot.id, kind: spot.kind, name: spot.name, names: [:], city: "Amsterdam",
                                       tz: timeZoneID, latitude: spot.lat, longitude: spot.lon,
                                       distanceM: spot.distanceM, score: nil)
@@ -204,6 +244,8 @@ enum UITestFixtures {
             // Good-day push: DELETE is 204; GET / PUT answer an active subscription.
             if method == "DELETE" { return (204, Data()) }
             return ok(["enabled": true, "sendHour": 8, "homeSet": true, "homeUpdatedAt": iso(.now)] as JSON)
+        case ("GET", "plans") where parts.count == 2:
+            return ok(["items": isPlanStory ? [planStory()] : [JSON]()] as JSON)
         case ("GET", "alerts"):
             return ok(["items": [alertRule()]])
         case ("POST", "events"):
@@ -383,6 +425,39 @@ enum UITestFixtures {
     }
 
     // MARK: Encoding helpers
+
+    /// `-UITestPlanStory`: Vondelpark next Saturday 16:00–19:00 (fixture-local),
+    /// planned at 86, now 41 and "worse"; three going and one maybe; the
+    /// server suggests the same spot on Sunday 13:00–16:00 at 84.
+    private static func planStory() -> JSON {
+        let calendar = localCalendar
+        let today = calendar.startOfDay(for: .now)
+        let saturday = calendar.nextDate(after: today, matching: DateComponents(weekday: 7),
+                                         matchingPolicy: .nextTime) ?? today.addingTimeInterval(86_400)
+        func at(_ day: Date, _ hour: Int) -> Date {
+            calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
+        }
+        let sunday = calendar.date(byAdding: .day, value: 1, to: saturday) ?? saturday
+        let spot = spots[0]
+        let guests: [JSON] = [
+            ["name": "Anna", "response": "going"],
+            ["name": "Tom", "response": "going"],
+            ["name": NSNull(), "response": "going"],
+            ["name": "Sam", "response": "maybe"],
+        ]
+        return [
+            "id": "00000000-0000-4000-8000-0000000000f1", "role": "owner", "status": "upcoming",
+            "shareToken": "uiTestPlanStoryToken01", "tz": timeZoneID,
+            "spot": ["id": spot.id.uuidString, "name": spot.name, "kind": spot.kind] as JSON,
+            "start": iso(at(saturday, 16)), "end": iso(at(saturday, 19)),
+            "state": "worse", "score": 41, "capReason": NSNull(),
+            "alternative": ["type": "time", "start": iso(at(sunday, 13)), "end": iso(at(sunday, 16)),
+                            "score": 84] as JSON,
+            "createdAt": iso(.now.addingTimeInterval(-2 * 86_400)),
+            "baselineScore": 86, "followerCount": 4, "goingCount": 3, "maybeCount": 1,
+            "guests": guests,
+        ]
+    }
 
     private static func ok(_ data: Any) -> (Int, Data) { raw(["data": data]) }
 

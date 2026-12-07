@@ -360,6 +360,89 @@ final class PhoneScreenshotTests: XCTestCase {
         settle(1)
     }
 
+    // MARK: - Website screens (pickhour-web/public/screens)
+
+    // One test per screen, light then dark, numbered 60+ so they sort after
+    // the App Store set. scripts/website-screens.py turns an exported run
+    // into the site's WebP files (see the mapping there). Each runs in the
+    // CI language, so the nl/de/es jobs give the localized sets.
+
+    /// Best Now with "With Kids" on: the chips row, the answer and the
+    /// weather under it, with the chosen mode visible at the top.
+    func test28WebsiteBestNow() { websiteBestNow(dark: false, name: "60-website-best-now") }
+    func test29WebsiteBestNowDark() { websiteBestNow(dark: true, name: "61-website-best-now-dark") }
+
+    /// The map once every fixture pin has landed (ten parks around the centre).
+    func test30WebsiteMap() { websiteMap(dark: false, name: "62-website-map") }
+    func test31WebsiteMapDark() { websiteMap(dark: true, name: "63-website-map-dark") }
+
+    /// Saved → This Week with five saved spots whose best day differs
+    /// (`-UITestVariedWeek`): the week reads across several parks.
+    func test32WebsiteSaved() { websiteSaved(dark: false, name: "64-website-saved") }
+    func test33WebsiteSavedDark() { websiteSaved(dark: true, name: "65-website-saved-dark") }
+
+    /// A shared plan that turned worse (`-UITestPlanStory`): 41 now, 86 when
+    /// planned, the better time and who's coming. Two captures: the top
+    /// (status + Looks Better) and scrolled to Who's Coming.
+    func test34WebsitePlan() { websitePlan(dark: false, name: "66-website-plan") }
+    func test35WebsitePlanDark() { websitePlan(dark: true, name: "67-website-plan-dark") }
+
+    private func websiteBestNow(dark: Bool, name: String) {
+        let app = launch(dark: dark)
+        waitForResults(app, "website best now")
+        let chip = id(app, "activityMode.kids")
+        if tap(chip, "With Kids chip", in: app) {
+            waitForResults(app, "website best now, with kids")
+        }
+        // No swipe back to the top: the chips are the first row and the list
+        // has not moved, and a swipe down there would start pull-to-refresh.
+        capture(name)
+        app.terminate()
+    }
+
+    private func websiteMap(dark: Bool, name: String) {
+        let app = launch(dark: dark)
+        waitForResults(app, "website map")
+        openTab(app, "Map")
+        let pin = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Westerpark")).firstMatch
+        if !pin.waitForExistence(timeout: 10) {
+            XCTFail("map pins did not load")
+        }
+        settle(3)   // tiles and the pins' fade-in
+        capture(name)
+        app.terminate()
+    }
+
+    private func websiteSaved(dark: Bool, name: String) {
+        let app = launch(plan: "plus", dark: dark, extra: ["-UITestVariedWeek", "YES"])
+        waitForResults(app, "website saved")
+        openTab(app, "Saved")
+        if !id(app, "planRow").waitForExistence(timeout: 10) {
+            XCTFail("This Week did not load")
+        }
+        settle(1.5)
+        capture(name)
+        app.terminate()
+    }
+
+    private func websitePlan(dark: Bool, name: String) {
+        let app = launch(dark: dark, extra: ["-UITestPlanStory", "YES"])
+        waitForResults(app, "website plan")
+        openTab(app, "Saved")
+        let row = id(app, "picnicPlanRow")
+        if !row.waitForExistence(timeout: 10) {
+            XCTFail("the fixture plan was not imported")
+        }
+        guard tap(row, "plan row", in: app) else { return app.terminate() }
+        settle(1.5)
+        capture(name)
+        app.swipeUp(velocity: .slow)
+        settle(1)
+        capture("\(name)-guests")
+        app.terminate()
+    }
+
     func test14AlertEditor() {
         let app = launch()
         openSpotDetail(app)
